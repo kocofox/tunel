@@ -1,0 +1,26 @@
+# Environment files with sensitive data
+.env
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+
+# Backup files
+*.backup.*
+*.bak
+
+# SSH keys (never commit these)
+*.pem
+id_rsa*
+id_ed25519*
