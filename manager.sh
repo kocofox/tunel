@@ -11,9 +11,9 @@
 #       OPTIONS: ---
 #  REQUIREMENTS: ssh, ssh-keygen, ssh-copy-id, scp, nc (netcat)
 #         NOTES: Requiere archivo .env con las configuraciones
-#        AUTHOR: DevOps Engineer
-#       VERSION: 1.0.0
-#       CREATED: 2024
+#        AUTHOR: kocofox
+#       VERSION: 1.0.1
+#       CREATED: 2025-12-17
 #===============================================================================
 
 set -o pipefail
@@ -38,6 +38,65 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${SCRIPT_DIR}/.env"
 SSH_KEY_PATH="${HOME}/.ssh/id_ed25519_vps"
 GIT_KEY_PATH="${HOME}/.ssh/id_ed25519_git"
+
+# SSH Multiplexing - reutilización de conexiones
+SSH_CONTROL_PATH="/tmp/vps-manager-%r@%h:%p"
+SSH_CONTROL_PERSIST="10m"  # Mantener conexión activa 10 minutos
+
+#===============================================================================
+# FUNCIONES SSH MULTIPLEXING
+#===============================================================================
+
+# Construir comando SSH base con opciones de multiplexing
+build_ssh_cmd() {
+    local ssh_cmd="ssh -p $VPS_PORT"
+    ssh_cmd="$ssh_cmd -o ControlMaster=auto"
+    ssh_cmd="$ssh_cmd -o ControlPath=$SSH_CONTROL_PATH"
+    ssh_cmd="$ssh_cmd -o ControlPersist=$SSH_CONTROL_PERSIST"
+    
+    if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
+        ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"
+    fi
+    
+    echo "$ssh_cmd"
+}
+
+# Construir comando SCP base con opciones de multiplexing
+build_scp_cmd() {
+    local scp_cmd="scp -P $VPS_PORT"
+    scp_cmd="$scp_cmd -o ControlMaster=auto"
+    scp_cmd="$scp_cmd -o ControlPath=$SSH_CONTROL_PATH"
+    scp_cmd="$scp_cmd -o ControlPersist=$SSH_CONTROL_PERSIST"
+    
+    if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
+        scp_cmd="$scp_cmd -i $SSH_KEY_PATH"
+    fi
+    
+    echo "$scp_cmd"
+}
+
+# Verificar si hay conexión SSH activa
+is_ssh_connected() {
+    ssh -o ControlPath="$SSH_CONTROL_PATH" -O check "${VPS_USER}@${VPS_IP}" 2>/dev/null
+    return $?
+}
+
+# Mostrar estado de conexión
+show_connection_status() {
+    if is_ssh_connected; then
+        echo -e "${GREEN}●${NC} Conexión activa"
+    else
+        echo -e "${YELLOW}○${NC} Sin conexión"
+    fi
+}
+
+# Cerrar conexión SSH multiplexada
+close_ssh_connection() {
+    if is_ssh_connected; then
+        ssh -o ControlPath="$SSH_CONTROL_PATH" -O exit "${VPS_USER}@${VPS_IP}" 2>/dev/null
+        print_success "Conexión SSH cerrada"
+    fi
+}
 
 #===============================================================================
 # FUNCIONES DE UTILIDAD
@@ -125,10 +184,15 @@ quick_connect() {
     print_header "CONEXIÓN SSH AL VPS"
     print_info "Conectando a ${VPS_USER}@${VPS_IP}:${VPS_PORT}..."
     
-    local ssh_cmd="ssh -p $VPS_PORT"
+    local ssh_cmd
+    ssh_cmd=$(build_ssh_cmd)
+    
     if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
-        ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"
         print_info "Usando llave: ${SSH_KEY_PATH}"
+    fi
+    
+    if is_ssh_connected; then
+        print_info "Reutilizando conexión existente..."
     fi
     print_separator
     
@@ -196,10 +260,12 @@ create_tunnel() {
     print_info "  Puerto local:  ${local_port}"
     print_info "  Puerto remoto: ${remote_port}"
     
+    # Construir comando SSH con multiplexing (sin -N ya que es ssh normal)
     local ssh_cmd="ssh -f -N -L ${local_port}:localhost:${remote_port} -p $VPS_PORT"
+    ssh_cmd="$ssh_cmd -o ControlMaster=auto -o ControlPath=$SSH_CONTROL_PATH -o ControlPersist=$SSH_CONTROL_PERSIST"
+    
     if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
         ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"
-        print_info "  Usando llave: ${SSH_KEY_PATH}"
     fi
     print_separator
     
@@ -402,10 +468,8 @@ upload_file() {
     print_separator
     print_info "Subiendo archivo..."
     
-    local scp_cmd="scp -P $VPS_PORT"
-    if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
-        scp_cmd="$scp_cmd -i $SSH_KEY_PATH"
-    fi
+    local scp_cmd
+    scp_cmd=$(build_scp_cmd)
     
     $scp_cmd "$local_file" "${VPS_USER}@${VPS_IP}:${remote_path}"
     local exit_code=$?
@@ -453,10 +517,8 @@ download_file() {
     print_separator
     print_info "Descargando archivo..."
     
-    local scp_cmd="scp -P $VPS_PORT"
-    if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
-        scp_cmd="$scp_cmd -i $SSH_KEY_PATH"
-    fi
+    local scp_cmd
+    scp_cmd=$(build_scp_cmd)
     
     $scp_cmd "${VPS_USER}@${VPS_IP}:${remote_file}" "$local_path"
     local exit_code=$?
@@ -474,10 +536,11 @@ server_status() {
     print_header "ESTADO DEL SERVIDOR"
     print_info "Obteniendo información del servidor..."
     
-    local ssh_cmd="ssh -p $VPS_PORT"
-    if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
-        ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"
-        print_info "Usando llave: ${SSH_KEY_PATH}"
+    local ssh_cmd
+    ssh_cmd=$(build_ssh_cmd)
+    
+    if is_ssh_connected; then
+        print_info "Reutilizando conexión existente..."
     fi
     print_separator
     
@@ -534,9 +597,11 @@ security_audit() {
     
     echo -e "${BOLD}${WHITE}Este análisis buscará signos de compromiso en el servidor${NC}\n"
     
-    local ssh_cmd="ssh -p $VPS_PORT"
-    if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
-        ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"
+    local ssh_cmd
+    ssh_cmd=$(build_ssh_cmd)
+    
+    if is_ssh_connected; then
+        print_info "Reutilizando conexión existente..."
     fi
     
     echo -e "${BOLD}${WHITE}¿Qué análisis deseas ejecutar?${NC}"
@@ -1044,7 +1109,8 @@ show_menu() {
     echo -e "${WHITE}                  VPS Connection Manager v1.0${NC}"
     echo -e "${MAGENTA}                         by kocofox${NC}"
     echo ""
-    echo -e "${WHITE}Servidor: ${GREEN}${VPS_USER}@${VPS_IP}:${VPS_PORT}${NC}"
+    echo -e -n "${WHITE}Servidor: ${GREEN}${VPS_USER}@${VPS_IP}:${VPS_PORT}${NC}  "
+    show_connection_status
     echo ""
     
     echo -e "${BOLD}${WHITE}  MENÚ PRINCIPAL${NC}"
