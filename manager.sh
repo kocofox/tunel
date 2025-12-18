@@ -591,6 +591,216 @@ close_tunnels() {
     fi
 }
 
+# 11. Backup de Base de Datos
+db_backup_menu() {
+    print_header "💾 BACKUP DE BASE DE DATOS"
+    
+    echo -e "${BOLD}${WHITE}Selecciona el tipo de base de datos:${NC}\n"
+    echo -e "${BLUE}────────────────────────────────────────${NC}"
+    echo -e "${GREEN}  1)${NC} 🐘 Backup PostgreSQL"
+    echo -e "${GREEN}  2)${NC} 🐬 Backup MySQL"
+    echo -e "${GREEN}  3)${NC} 📋 Ver últimos backups"
+    echo -e "${BLUE}────────────────────────────────────────${NC}"
+    echo -e "${RED}  0)${NC} ↩️  Volver"
+    echo ""
+    
+    echo -e -n "${YELLOW}Selecciona [0-3]: ${NC}"
+    read -r backup_choice
+    
+    case $backup_choice in
+        1) backup_postgresql ;;
+        2) backup_mysql ;;
+        3) list_backups ;;
+        0) return 0 ;;
+        *) print_error "Opción inválida" ;;
+    esac
+}
+
+# Backup PostgreSQL
+backup_postgresql() {
+    print_header "🐘 BACKUP POSTGRESQL"
+    
+    # Verificar configuración
+    if [[ -z "$PG_DATABASE" || "$PG_DATABASE" == "nombre_base_datos" || "$PG_DATABASE" == "mydb" ]]; then
+        echo -e "Nombre de la base de datos PostgreSQL [${PG_DATABASE}]: "
+        read -r input_db
+        PG_DATABASE="${input_db:-$PG_DATABASE}"
+    fi
+    
+    if [[ -z "$PG_USER" ]]; then
+        echo -e "Usuario PostgreSQL [postgres]: "
+        read -r input_user
+        PG_USER="${input_user:-postgres}"
+    fi
+    
+    local timestamp=$(date +%Y%m%d_%H%M%S)
+    local backup_filename="pg_${PG_DATABASE}_${timestamp}.sql.gz"
+    local remote_backup="${BACKUP_REMOTE_PATH:-/tmp}/${backup_filename}"
+    local local_backup_dir="${BACKUP_LOCAL_PATH:-$HOME/backups/vps}"
+    local local_backup="${local_backup_dir}/${backup_filename}"
+    
+    # Crear directorio local si no existe
+    mkdir -p "$local_backup_dir"
+    
+    print_info "Base de datos: ${PG_DATABASE}"
+    print_info "Usuario: ${PG_USER}"
+    print_info "Archivo: ${backup_filename}"
+    print_separator
+    
+    echo -e "\n¿Iniciar backup? (s/n): "
+    read -r confirm
+    
+    if [[ ! "$confirm" =~ ^[Ss]$ ]]; then
+        print_warning "Operación cancelada"
+        return 0
+    fi
+    
+    local ssh_cmd
+    ssh_cmd=$(build_ssh_cmd)
+    
+    print_info "Ejecutando pg_dump en el servidor..."
+    
+    # Ejecutar backup remoto
+    if $ssh_cmd "${VPS_USER}@${VPS_IP}" "pg_dump -U ${PG_USER} ${PG_DATABASE} | gzip > ${remote_backup}"; then
+        print_success "Backup creado en el servidor"
+        
+        # Obtener tamaño del backup
+        local size
+        size=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "ls -lh ${remote_backup} | awk '{print \$5}'")
+        print_info "Tamaño del backup: ${size}"
+        
+        # Descargar backup
+        print_info "Descargando backup..."
+        local scp_cmd
+        scp_cmd=$(build_scp_cmd)
+        
+        if $scp_cmd "${VPS_USER}@${VPS_IP}:${remote_backup}" "$local_backup"; then
+            print_success "Backup descargado: ${local_backup}"
+            
+            # Limpiar archivo remoto
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "rm -f ${remote_backup}"
+            print_info "Archivo temporal del servidor eliminado"
+        else
+            print_error "Error al descargar el backup"
+            return 1
+        fi
+    else
+        print_error "Error al crear el backup en el servidor"
+        print_warning "Verifica las credenciales y que pg_dump esté disponible"
+        return 1
+    fi
+    
+    print_separator
+    print_success "¡Backup PostgreSQL completado!"
+    echo -e "Archivo: ${GREEN}${local_backup}${NC}"
+}
+
+# Backup MySQL
+backup_mysql() {
+    print_header "🐬 BACKUP MYSQL"
+    
+    # Verificar configuración
+    if [[ -z "$MYSQL_DATABASE" || "$MYSQL_DATABASE" == "nombre_base_datos" || "$MYSQL_DATABASE" == "mydb" ]]; then
+        echo -e "Nombre de la base de datos MySQL [${MYSQL_DATABASE}]: "
+        read -r input_db
+        MYSQL_DATABASE="${input_db:-$MYSQL_DATABASE}"
+    fi
+    
+    if [[ -z "$MYSQL_USER" ]]; then
+        echo -e "Usuario MySQL [root]: "
+        read -r input_user
+        MYSQL_USER="${input_user:-root}"
+    fi
+    
+    local timestamp=$(date +%Y%m%d_%H%M%S)
+    local backup_filename="mysql_${MYSQL_DATABASE}_${timestamp}.sql.gz"
+    local remote_backup="${BACKUP_REMOTE_PATH:-/tmp}/${backup_filename}"
+    local local_backup_dir="${BACKUP_LOCAL_PATH:-$HOME/backups/vps}"
+    local local_backup="${local_backup_dir}/${backup_filename}"
+    
+    # Crear directorio local si no existe
+    mkdir -p "$local_backup_dir"
+    
+    print_info "Base de datos: ${MYSQL_DATABASE}"
+    print_info "Usuario: ${MYSQL_USER}"
+    print_info "Archivo: ${backup_filename}"
+    print_separator
+    
+    echo -e "\n¿Iniciar backup? (s/n): "
+    read -r confirm
+    
+    if [[ ! "$confirm" =~ ^[Ss]$ ]]; then
+        print_warning "Operación cancelada"
+        return 0
+    fi
+    
+    local ssh_cmd
+    ssh_cmd=$(build_ssh_cmd)
+    
+    print_info "Ejecutando mysqldump en el servidor..."
+    
+    # Ejecutar backup remoto (usa .my.cnf para password o pedirá interactivamente)
+    if $ssh_cmd "${VPS_USER}@${VPS_IP}" "mysqldump -u ${MYSQL_USER} ${MYSQL_DATABASE} | gzip > ${remote_backup}"; then
+        print_success "Backup creado en el servidor"
+        
+        # Obtener tamaño del backup
+        local size
+        size=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "ls -lh ${remote_backup} | awk '{print \$5}'")
+        print_info "Tamaño del backup: ${size}"
+        
+        # Descargar backup
+        print_info "Descargando backup..."
+        local scp_cmd
+        scp_cmd=$(build_scp_cmd)
+        
+        if $scp_cmd "${VPS_USER}@${VPS_IP}:${remote_backup}" "$local_backup"; then
+            print_success "Backup descargado: ${local_backup}"
+            
+            # Limpiar archivo remoto
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "rm -f ${remote_backup}"
+            print_info "Archivo temporal del servidor eliminado"
+        else
+            print_error "Error al descargar el backup"
+            return 1
+        fi
+    else
+        print_error "Error al crear el backup en el servidor"
+        print_warning "Verifica las credenciales y que mysqldump esté disponible"
+        return 1
+    fi
+    
+    print_separator
+    print_success "¡Backup MySQL completado!"
+    echo -e "Archivo: ${GREEN}${local_backup}${NC}"
+}
+
+# Listar backups locales
+list_backups() {
+    print_header "📋 BACKUPS LOCALES"
+    
+    local backup_dir="${BACKUP_LOCAL_PATH:-$HOME/backups/vps}"
+    
+    if [[ ! -d "$backup_dir" ]]; then
+        print_warning "No existe el directorio de backups: ${backup_dir}"
+        return 0
+    fi
+    
+    print_info "Directorio: ${backup_dir}\n"
+    
+    echo -e "${BOLD}${CYAN}═══ PostgreSQL ═══${NC}"
+    ls -lh "$backup_dir"/pg_*.sql.gz 2>/dev/null | tail -10 || echo "  No hay backups de PostgreSQL"
+    
+    echo -e "\n${BOLD}${CYAN}═══ MySQL ═══${NC}"
+    ls -lh "$backup_dir"/mysql_*.sql.gz 2>/dev/null | tail -10 || echo "  No hay backups de MySQL"
+    
+    # Mostrar espacio total
+    echo ""
+    print_separator
+    local total_size
+    total_size=$(du -sh "$backup_dir" 2>/dev/null | cut -f1)
+    print_info "Espacio total usado: ${total_size:-0}"
+}
+
 # 10. Auditoría de Seguridad
 security_audit() {
     print_header "🛡️  AUDITORÍA DE SEGURIDAD DEL VPS"
@@ -1125,6 +1335,7 @@ show_menu() {
     echo -e "${GREEN}  8)${NC} ❌ Cerrar túneles activos"
     echo -e "${GREEN}  9)${NC} ⚙️  Configuración"
     echo -e "${GREEN} 10)${NC} 🛡️  Auditoría de Seguridad"
+    echo -e "${GREEN} 11)${NC} 💾 Backup de Base de Datos"
     echo -e "${BLUE}────────────────────────────────────────${NC}"
     echo -e "${RED}  0)${NC} 🚪 Salir"
     echo ""
@@ -1140,7 +1351,7 @@ main() {
     
     while true; do
         show_menu
-        echo -e -n "${YELLOW}Selecciona una opción [0-10]: ${NC}"
+        echo -e -n "${YELLOW}Selecciona una opción [0-11]: ${NC}"
         read -r choice
         
         case $choice in
@@ -1154,13 +1365,14 @@ main() {
             8) close_tunnels ;;
             9) run_configuration ;;
             10) security_audit ;;
+            11) db_backup_menu ;;
             0)
                 echo ""
                 print_success "¡Hasta luego! 👋"
                 exit 0
                 ;;
             *)
-                print_error "Opción inválida. Por favor selecciona 0-10"
+                print_error "Opción inválida. Por favor selecciona 0-11"
                 ;;
         esac
         
