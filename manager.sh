@@ -528,6 +528,241 @@ close_tunnels() {
     fi
 }
 
+# 10. Auditoría de Seguridad
+security_audit() {
+    print_header "🛡️  AUDITORÍA DE SEGURIDAD DEL VPS"
+    
+    echo -e "${BOLD}${WHITE}Este análisis buscará signos de compromiso en el servidor${NC}\n"
+    
+    local ssh_cmd="ssh -p $VPS_PORT"
+    if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
+        ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"
+    fi
+    
+    echo -e "${BOLD}${WHITE}¿Qué análisis deseas ejecutar?${NC}"
+    echo -e "${BLUE}────────────────────────────────────────${NC}"
+    echo -e "${GREEN}  1)${NC} 🔍 Análisis rápido (recomendado)"
+    echo -e "${GREEN}  2)${NC} 🔬 Análisis completo (más lento)"
+    echo -e "${GREEN}  3)${NC} 👤 Solo verificar usuarios y SSH"
+    echo -e "${GREEN}  4)${NC} 🌐 Solo verificar conexiones de red"
+    echo -e "${GREEN}  5)${NC} 📁 Solo buscar archivos sospechosos"
+    echo -e "${GREEN}  6)${NC} ⏰ Solo verificar crontabs"
+    echo -e "${BLUE}────────────────────────────────────────${NC}"
+    echo -e "${RED}  0)${NC} ↩️  Volver"
+    echo ""
+    
+    echo -e -n "${YELLOW}Selecciona [0-6]: ${NC}"
+    read -r audit_choice
+    
+    case $audit_choice in
+        1) run_quick_audit "$ssh_cmd" ;;
+        2) run_full_audit "$ssh_cmd" ;;
+        3) check_users_ssh "$ssh_cmd" ;;
+        4) check_network "$ssh_cmd" ;;
+        5) check_suspicious_files "$ssh_cmd" ;;
+        6) check_crontabs "$ssh_cmd" ;;
+        0) return 0 ;;
+        *) print_error "Opción inválida" ;;
+    esac
+}
+
+# Análisis rápido
+run_quick_audit() {
+    local ssh_cmd="$1"
+    print_header "🔍 ANÁLISIS RÁPIDO DE SEGURIDAD"
+    
+    local issues_found=0
+    
+    # 1. Procesos sospechosos
+    echo -e "\n${BOLD}${CYAN}═══ PROCESOS SOSPECHOSOS ═══${NC}\n"
+    local suspicious_procs
+    suspicious_procs=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "ps aux | grep -iE 'xmrig|minerd|kdevtmpfsi|kinsing|.hide|cryptonight|stratum|pool\.' | grep -v grep" 2>/dev/null)
+    
+    if [[ -n "$suspicious_procs" ]]; then
+        echo -e "${RED}⚠️  ALERTA: Procesos sospechosos detectados:${NC}"
+        echo "$suspicious_procs"
+        ((issues_found++))
+    else
+        echo -e "${GREEN}✔ No se detectaron procesos de minería/malware conocidos${NC}"
+    fi
+    
+    # 2. Usuarios con UID 0
+    echo -e "\n${BOLD}${CYAN}═══ USUARIOS CON PRIVILEGIOS ROOT ═══${NC}\n"
+    local root_users
+    root_users=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "awk -F: '\$3==0 {print \$1}' /etc/passwd" 2>/dev/null)
+    
+    if [[ "$root_users" != "root" ]]; then
+        echo -e "${RED}⚠️  ALERTA: Usuarios adicionales con UID 0:${NC}"
+        echo "$root_users"
+        ((issues_found++))
+    else
+        echo -e "${GREEN}✔ Solo 'root' tiene UID 0${NC}"
+    fi
+    
+    # 3. Intentos de login fallidos recientes
+    echo -e "\n${BOLD}${CYAN}═══ INTENTOS DE LOGIN FALLIDOS (últimos 10) ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "grep 'Failed password' /var/log/auth.log 2>/dev/null | tail -10 || grep 'Failed password' /var/log/secure 2>/dev/null | tail -10 || echo 'No se pudo acceder a logs de auth'"
+    
+    # 4. Últimos logins
+    echo -e "\n${BOLD}${CYAN}═══ ÚLTIMOS LOGINS ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "last -10 2>/dev/null || echo 'No disponible'"
+    
+    # 5. Puertos escuchando
+    echo -e "\n${BOLD}${CYAN}═══ PUERTOS EN ESCUCHA ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null"
+    
+    # Resumen
+    print_separator
+    if [[ $issues_found -gt 0 ]]; then
+        echo -e "\n${RED}${BOLD}⚠️  SE ENCONTRARON $issues_found POSIBLES PROBLEMAS${NC}"
+        echo -e "${YELLOW}Ejecuta un análisis completo para más detalles${NC}"
+    else
+        echo -e "\n${GREEN}${BOLD}✔ ANÁLISIS RÁPIDO COMPLETADO - Sin problemas evidentes${NC}"
+    fi
+}
+
+# Análisis completo
+run_full_audit() {
+    local ssh_cmd="$1"
+    print_header "🔬 ANÁLISIS COMPLETO DE SEGURIDAD"
+    print_warning "Este análisis puede tomar varios minutos..."
+    print_separator
+    
+    local issues_found=0
+    
+    # 1. Todos los checks del análisis rápido
+    run_quick_audit "$ssh_cmd"
+    
+    # 2. Archivos SUID/SGID sospechosos
+    echo -e "\n${BOLD}${CYAN}═══ ARCHIVOS SUID/SGID INUSUALES ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "find /usr -perm -4000 -type f 2>/dev/null | head -20"
+    
+    # 3. Archivos modificados recientemente en /etc
+    echo -e "\n${BOLD}${CYAN}═══ ARCHIVOS MODIFICADOS EN /etc (últimas 24h) ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "find /etc -mtime -1 -type f 2>/dev/null | head -20"
+    
+    # 4. Verificar rootkits si está disponible
+    echo -e "\n${BOLD}${CYAN}═══ VERIFICACIÓN DE ROOTKITS ═══${NC}\n"
+    local rkhunter_check
+    rkhunter_check=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "which rkhunter 2>/dev/null")
+    
+    if [[ -n "$rkhunter_check" ]]; then
+        echo -e "${GREEN}rkhunter disponible. Ejecutando verificación...${NC}"
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "rkhunter --check --skip-keypress --report-warnings-only 2>/dev/null | head -30"
+    else
+        local chkrootkit_check
+        chkrootkit_check=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "which chkrootkit 2>/dev/null")
+        if [[ -n "$chkrootkit_check" ]]; then
+            echo -e "${GREEN}chkrootkit disponible. Ejecutando verificación...${NC}"
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "chkrootkit 2>/dev/null | grep -i 'infected\|warning' | head -20"
+        else
+            echo -e "${YELLOW}⚠️  No hay herramientas de detección de rootkits instaladas${NC}"
+            echo -e "Instala con: ${WHITE}apt install rkhunter chkrootkit${NC}"
+        fi
+    fi
+    
+    # 5. Conexiones establecidas a IPs externas
+    echo -e "\n${BOLD}${CYAN}═══ CONEXIONES SALIENTES ACTIVAS ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ss -tnp state established '( dport != :22 and dport != :80 and dport != :443 )' 2>/dev/null | head -15"
+    
+    # 6. Procesos consumiendo más CPU
+    echo -e "\n${BOLD}${CYAN}═══ TOP 10 PROCESOS POR CPU ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ps aux --sort=-%cpu | head -11"
+    
+    print_separator
+    echo -e "\n${GREEN}${BOLD}✔ ANÁLISIS COMPLETO FINALIZADO${NC}"
+}
+
+# Verificar usuarios y SSH
+check_users_ssh() {
+    local ssh_cmd="$1"
+    print_header "👤 VERIFICACIÓN DE USUARIOS Y SSH"
+    
+    echo -e "\n${BOLD}${CYAN}═══ USUARIOS DEL SISTEMA ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "cat /etc/passwd | grep -E ':/bin/(ba)?sh' | cut -d: -f1,3,6"
+    
+    echo -e "\n${BOLD}${CYAN}═══ LLAVES SSH AUTORIZADAS (root) ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "cat /root/.ssh/authorized_keys 2>/dev/null || echo 'No hay llaves o no hay acceso'"
+    
+    echo -e "\n${BOLD}${CYAN}═══ USUARIOS CON SUDO SIN PASSWORD ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "grep -r 'NOPASSWD' /etc/sudoers /etc/sudoers.d/ 2>/dev/null || echo 'Ninguno encontrado'"
+    
+    echo -e "\n${BOLD}${CYAN}═══ LOGINS ACTIVOS ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "who"
+    
+    print_separator
+    echo -e "\n${GREEN}✔ Verificación de usuarios completada${NC}"
+}
+
+# Verificar red
+check_network() {
+    local ssh_cmd="$1"
+    print_header "🌐 VERIFICACIÓN DE RED"
+    
+    echo -e "\n${BOLD}${CYAN}═══ PUERTOS EN ESCUCHA ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null"
+    
+    echo -e "\n${BOLD}${CYAN}═══ CONEXIONES ESTABLECIDAS ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ss -tnp state established 2>/dev/null | head -20"
+    
+    echo -e "\n${BOLD}${CYAN}═══ INTERFACES DE RED ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ip addr 2>/dev/null || ifconfig"
+    
+    echo -e "\n${BOLD}${CYAN}═══ REGLAS DE FIREWALL (iptables) ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "iptables -L -n 2>/dev/null | head -30 || echo 'No hay acceso a iptables'"
+    
+    print_separator
+    echo -e "\n${GREEN}✔ Verificación de red completada${NC}"
+}
+
+# Buscar archivos sospechosos
+check_suspicious_files() {
+    local ssh_cmd="$1"
+    print_header "📁 BÚSQUEDA DE ARCHIVOS SOSPECHOSOS"
+    
+    echo -e "\n${BOLD}${CYAN}═══ ARCHIVOS OCULTOS EN /tmp ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ls -la /tmp/.[!.]* 2>/dev/null | head -10 || echo 'No hay archivos ocultos'"
+    
+    echo -e "\n${BOLD}${CYAN}═══ ARCHIVOS OCULTOS EN /var/tmp ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ls -la /var/tmp/.[!.]* 2>/dev/null | head -10 || echo 'No hay archivos ocultos'"
+    
+    echo -e "\n${BOLD}${CYAN}═══ ARCHIVOS EN /dev/shm ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ls -la /dev/shm/ 2>/dev/null"
+    
+    echo -e "\n${BOLD}${CYAN}═══ SCRIPTS EJECUTABLES EN /tmp ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "find /tmp -type f -executable 2>/dev/null | head -10 || echo 'Ninguno encontrado'"
+    
+    echo -e "\n${BOLD}${CYAN}═══ ARCHIVOS GRANDES SOSPECHOSOS (>100MB en /tmp) ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "find /tmp -type f -size +100M 2>/dev/null || echo 'Ninguno encontrado'"
+    
+    print_separator
+    echo -e "\n${GREEN}✔ Búsqueda de archivos completada${NC}"
+}
+
+# Verificar crontabs
+check_crontabs() {
+    local ssh_cmd="$1"
+    print_header "⏰ VERIFICACIÓN DE CRONTABS"
+    
+    echo -e "\n${BOLD}${CYAN}═══ CRONTAB DE ROOT ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "crontab -l 2>/dev/null || echo 'No hay crontab para root'"
+    
+    echo -e "\n${BOLD}${CYAN}═══ ARCHIVOS EN /etc/cron.d/ ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ls -la /etc/cron.d/ 2>/dev/null"
+    
+    echo -e "\n${BOLD}${CYAN}═══ CONTENIDO DE /etc/crontab ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "cat /etc/crontab 2>/dev/null"
+    
+    echo -e "\n${BOLD}${CYAN}═══ CRON DIARIO ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ls -la /etc/cron.daily/ 2>/dev/null"
+    
+    echo -e "\n${BOLD}${CYAN}═══ SERVICIOS DE SYSTEMD SOSPECHOSOS ═══${NC}\n"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "systemctl list-units --type=service --state=running 2>/dev/null | grep -vE 'ssh|cron|systemd|network|dbus|rsyslog|udev' | head -15"
+    
+    print_separator
+    echo -e "\n${GREEN}✔ Verificación de tareas programadas completada${NC}"
+}
+
 # 9. Configuración interactiva
 run_configuration() {
     print_header "⚙️  ASISTENTE DE CONFIGURACIÓN"
@@ -823,6 +1058,7 @@ show_menu() {
     echo -e "${GREEN}  7)${NC} 📊 Estado del servidor"
     echo -e "${GREEN}  8)${NC} ❌ Cerrar túneles activos"
     echo -e "${GREEN}  9)${NC} ⚙️  Configuración"
+    echo -e "${GREEN} 10)${NC} 🛡️  Auditoría de Seguridad"
     echo -e "${BLUE}────────────────────────────────────────${NC}"
     echo -e "${RED}  0)${NC} 🚪 Salir"
     echo ""
@@ -838,7 +1074,7 @@ main() {
     
     while true; do
         show_menu
-        echo -e -n "${YELLOW}Selecciona una opción [0-9]: ${NC}"
+        echo -e -n "${YELLOW}Selecciona una opción [0-10]: ${NC}"
         read -r choice
         
         case $choice in
@@ -851,13 +1087,14 @@ main() {
             7) server_status ;;
             8) close_tunnels ;;
             9) run_configuration ;;
+            10) security_audit ;;
             0)
                 echo ""
                 print_success "¡Hasta luego! 👋"
                 exit 0
                 ;;
             *)
-                print_error "Opción inválida. Por favor selecciona 0-9"
+                print_error "Opción inválida. Por favor selecciona 0-10"
                 ;;
         esac
         
