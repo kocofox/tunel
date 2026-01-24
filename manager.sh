@@ -41,7 +41,15 @@ GIT_KEY_PATH="${HOME}/.ssh/id_ed25519_git"
 
 # SSH Multiplexing - reutilización de conexiones
 SSH_CONTROL_PATH="/tmp/vps-manager-%r@%h:%p"
-SSH_CONTROL_PERSIST="10m"  # Mantener conexión activa 10 minutos
+SSH_CONTROL_PERSIST="4h"  # Mantener conexión activa 4 horas
+
+# Keep-alive settings para túneles robustos
+SSH_KEEPALIVE_INTERVAL="60"  # Enviar ping cada 60 segundos
+SSH_KEEPALIVE_COUNT="10"     # Permitir 10 fallos (10 minutos total)
+
+# Auto-reconexión para túneles persistentes
+PERSISTENT_TUNNEL_CHECK_INTERVAL="30"  # Verificar cada 30 segundos
+PERSISTENT_TUNNEL_PID_DIR="/tmp/vps-manager-tunnels"
 
 #===============================================================================
 # FUNCIONES SSH MULTIPLEXING
@@ -235,7 +243,7 @@ db_tunnel_menu() {
     esac
 }
 
-# Función genérica para crear túnel
+# Función genérica para crear túnel (mejorado con keep-alive)
 create_tunnel() {
     local db_name="$1"
     local local_port="$2"
@@ -256,13 +264,19 @@ create_tunnel() {
         fi
     fi
     
-    print_info "Creando túnel SSH para ${db_name}..."
+    print_info "Creando túnel SSH robusto para ${db_name}..."
     print_info "  Puerto local:  ${local_port}"
     print_info "  Puerto remoto: ${remote_port}"
+    print_info "  Keep-alive:    Activo (${SSH_KEEPALIVE_INTERVAL}s)"
     
-    # Construir comando SSH con multiplexing (sin -N ya que es ssh normal)
+    # Construir comando SSH con keep-alive robusto
     local ssh_cmd="ssh -f -N -L ${local_port}:localhost:${remote_port} -p $VPS_PORT"
     ssh_cmd="$ssh_cmd -o ControlMaster=auto -o ControlPath=$SSH_CONTROL_PATH -o ControlPersist=$SSH_CONTROL_PERSIST"
+    # Keep-alive para mantener conexión viva
+    ssh_cmd="$ssh_cmd -o ServerAliveInterval=$SSH_KEEPALIVE_INTERVAL"
+    ssh_cmd="$ssh_cmd -o ServerAliveCountMax=$SSH_KEEPALIVE_COUNT"
+    ssh_cmd="$ssh_cmd -o TCPKeepAlive=yes"
+    ssh_cmd="$ssh_cmd -o ExitOnForwardFailure=yes"
     
     if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
         ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"
@@ -277,6 +291,7 @@ create_tunnel() {
         if nc -z localhost "$local_port" 2>/dev/null; then
             print_success "${icon} Túnel ${db_name} creado exitosamente"
             print_info "Conecta tu cliente a: localhost:${local_port}"
+            print_info "Duración estimada: ~${SSH_CONTROL_PERSIST} (o hasta que se cierre el script)"
         else
             print_warning "Túnel creado pero no se pudo verificar la conexión"
         fi
@@ -296,6 +311,207 @@ open_pg_tunnel() {
 open_mysql_tunnel() {
     echo ""
     create_tunnel "MySQL" "$MYSQL_LOCAL_PORT" "$MYSQL_REMOTE_PORT" "🐬"
+}
+
+#===============================================================================
+# TÚNELES PERSISTENTES (CON AUTO-RECONEXIÓN)
+#===============================================================================
+
+# Crear directorio para PIDs si no existe
+ensure_pid_dir() {
+    mkdir -p "$PERSISTENT_TUNNEL_PID_DIR" 2>/dev/null
+}
+
+# Función para crear túnel persistente con auto-reconexión
+create_persistent_tunnel() {
+    local db_name="$1"
+    local local_port="$2"
+    local remote_port="$3"
+    local icon="$4"
+    
+    ensure_pid_dir
+    
+    local monitor_pid_file="${PERSISTENT_TUNNEL_PID_DIR}/${db_name}_monitor.pid"
+    local tunnel_log_file="${PERSISTENT_TUNNEL_PID_DIR}/${db_name}_tunnel.log"
+    
+    # Verificar si ya hay un monitor activo
+    if [[ -f "$monitor_pid_file" ]]; then
+        local old_pid=$(cat "$monitor_pid_file")
+        if ps -p "$old_pid" > /dev/null 2>&1; then
+            print_warning "Ya existe un túnel persistente ${db_name} con monitor activo (PID: ${old_pid})"
+            echo -e "\n¿Deseas detenerlo y crear uno nuevo? (s/n): "
+            read -r response
+            if [[ "$response" =~ ^[Ss]$ ]]; then
+                stop_persistent_tunnel "$db_name"
+                sleep 2
+            else
+                return 0
+            fi
+        fi
+    fi
+    
+    print_info "Creando túnel PERSISTENTE para ${db_name}..."
+    print_info "  Puerto local:  ${local_port}"
+    print_info "  Puerto remoto: ${remote_port}"
+    print_info "  Auto-reconexión: Cada ${PERSISTENT_TUNNEL_CHECK_INTERVAL}s"
+    print_separator
+    
+    # Crear función de monitoreo en background
+    (
+        while true; do
+            # Verificar si el túnel está activo
+            if ! pgrep -f "ssh.*-L ${local_port}:localhost:${remote_port}" > /dev/null 2>&1; then
+                echo "[$(date '+%Y-%m-%d %H:%M:%S')] Túnel caído, reconectando..." >> "$tunnel_log_file"
+                
+                # Construir comando SSH
+                local ssh_cmd="ssh -f -N -L ${local_port}:localhost:${remote_port} -p $VPS_PORT"
+                ssh_cmd="$ssh_cmd -o ControlMaster=auto -o ControlPath=$SSH_CONTROL_PATH -o ControlPersist=$SSH_CONTROL_PERSIST"
+                ssh_cmd="$ssh_cmd -o ServerAliveInterval=$SSH_KEEPALIVE_INTERVAL"
+                ssh_cmd="$ssh_cmd -o ServerAliveCountMax=$SSH_KEEPALIVE_COUNT"
+                ssh_cmd="$ssh_cmd -o TCPKeepAlive=yes"
+                ssh_cmd="$ssh_cmd -o ExitOnForwardFailure=yes"
+                
+                if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
+                    ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"
+                fi
+                
+                # Intentar reconectar
+                $ssh_cmd "${VPS_USER}@${VPS_IP}" 2>> "$tunnel_log_file"
+                
+                if [[ $? -eq 0 ]]; then
+                    echo "[$(date '+%Y-%m-%d %H:%M:%S')] Túnel reconectado exitosamente" >> "$tunnel_log_file"
+                else
+                    echo "[$(date '+%Y-%m-%d %H:%M:%S')] Error al reconectar" >> "$tunnel_log_file"
+                fi
+            fi
+            
+            sleep "$PERSISTENT_TUNNEL_CHECK_INTERVAL"
+        done
+    ) &
+    
+    local monitor_pid=$!
+    echo "$monitor_pid" > "$monitor_pid_file"
+    
+    # Crear el túnel inicial
+    sleep 1
+    local ssh_cmd="ssh -f -N -L ${local_port}:localhost:${remote_port} -p $VPS_PORT"
+    ssh_cmd="$ssh_cmd -o ControlMaster=auto -o ControlPath=$SSH_CONTROL_PATH -o ControlPersist=$SSH_CONTROL_PERSIST"
+    ssh_cmd="$ssh_cmd -o ServerAliveInterval=$SSH_KEEPALIVE_INTERVAL"
+    ssh_cmd="$ssh_cmd -o ServerAliveCountMax=$SSH_KEEPALIVE_COUNT"
+    ssh_cmd="$ssh_cmd -o TCPKeepAlive=yes"
+    ssh_cmd="$ssh_cmd -o ExitOnForwardFailure=yes"
+    
+    if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
+        ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"
+    fi
+    
+    $ssh_cmd "${VPS_USER}@${VPS_IP}"
+    
+    if [[ $? -eq 0 ]]; then
+        sleep 1
+        if nc -z localhost "$local_port" 2>/dev/null; then
+            print_success "${icon} Túnel persistente ${db_name} creado exitosamente"
+            print_info "Monitor PID: ${monitor_pid}"
+            print_info "Log: ${tunnel_log_file}"
+            print_info "Este túnel se reconectará automáticamente si se cae"
+            echo "[$(date '+%Y-%m-%d %H:%M:%S')] Túnel persistente iniciado" > "$tunnel_log_file"
+        else
+            print_warning "Túnel creado pero no se pudo verificar la conexión"
+        fi
+    else
+        print_error "Error al crear el túnel ${db_name}"
+        kill "$monitor_pid" 2>/dev/null
+        rm -f "$monitor_pid_file"
+        return 1
+    fi
+}
+
+# Detener túnel persistente
+stop_persistent_tunnel() {
+    local db_name="$1"
+    local monitor_pid_file="${PERSISTENT_TUNNEL_PID_DIR}/${db_name}_monitor.pid"
+    
+    if [[ -f "$monitor_pid_file" ]]; then
+        local monitor_pid=$(cat "$monitor_pid_file")
+        if ps -p "$monitor_pid" > /dev/null 2>&1; then
+            kill "$monitor_pid" 2>/dev/null
+            print_success "Monitor del túnel ${db_name} detenido"
+        fi
+        rm -f "$monitor_pid_file"
+    fi
+    
+    # Cerrar el túnel SSH también
+    local local_port
+    if [[ "$db_name" == "PostgreSQL" ]]; then
+        local_port="$PG_LOCAL_PORT"
+    else
+        local_port="$MYSQL_LOCAL_PORT"
+    fi
+    
+    pkill -f "ssh.*-L ${local_port}:localhost:" 2>/dev/null
+    print_success "Túnel ${db_name} cerrado"
+}
+
+# Menú de túneles persistentes
+persistent_tunnel_menu() {
+    print_header "🔄 TÚNELES PERSISTENTES (AUTO-RECONEXIÓN)"
+    
+    echo -e "${BOLD}${WHITE}Los túneles persistentes se reconectan automáticamente${NC}"
+    echo -e "${BLUE}────────────────────────────────────────${NC}"
+    echo -e "${GREEN}  1)${NC} 🐘 PostgreSQL persistente"
+    echo -e "${GREEN}  2)${NC} 🐬 MySQL persistente"
+    echo -e "${GREEN}  3)${NC} 🔄 Ambos túneles persistentes"
+    echo -e "${GREEN}  4)${NC} 🛑 Detener PostgreSQL persistente"
+    echo -e "${GREEN}  5)${NC} 🛑 Detener MySQL persistente"
+    echo -e "${GREEN}  6)${NC} 📋 Ver logs de reconexión"
+    echo -e "${BLUE}────────────────────────────────────────${NC}"
+    echo -e "${RED}  0)${NC} ↩️  Volver al menú principal"
+    echo ""
+    
+    echo -e -n "${YELLOW}Selecciona una opción [0-6]: ${NC}"
+    read -r persist_choice
+    
+    case $persist_choice in
+        1) 
+            echo ""
+            create_persistent_tunnel "PostgreSQL" "$PG_LOCAL_PORT" "$PG_REMOTE_PORT" "🐘"
+            ;;
+        2) 
+            echo ""
+            create_persistent_tunnel "MySQL" "$MYSQL_LOCAL_PORT" "$MYSQL_REMOTE_PORT" "🐬"
+            ;;
+        3)
+            echo ""
+            create_persistent_tunnel "PostgreSQL" "$PG_LOCAL_PORT" "$PG_REMOTE_PORT" "🐘"
+            echo ""
+            create_persistent_tunnel "MySQL" "$MYSQL_LOCAL_PORT" "$MYSQL_REMOTE_PORT" "🐬"
+            ;;
+        4)
+            echo ""
+            stop_persistent_tunnel "PostgreSQL"
+            ;;
+        5)
+            echo ""
+            stop_persistent_tunnel "MySQL"
+            ;;
+        6)
+            print_header "📋 LOGS DE RECONEXIÓN"
+            echo -e "\n${BOLD}${CYAN}═══ PostgreSQL ═══${NC}"
+            if [[ -f "${PERSISTENT_TUNNEL_PID_DIR}/PostgreSQL_tunnel.log" ]]; then
+                tail -20 "${PERSISTENT_TUNNEL_PID_DIR}/PostgreSQL_tunnel.log"
+            else
+                echo "No hay logs disponibles"
+            fi
+            echo -e "\n${BOLD}${CYAN}═══ MySQL ═══${NC}"
+            if [[ -f "${PERSISTENT_TUNNEL_PID_DIR}/MySQL_tunnel.log" ]]; then
+                tail -20 "${PERSISTENT_TUNNEL_PID_DIR}/MySQL_tunnel.log"
+            else
+                echo "No hay logs disponibles"
+            fi
+            ;;
+        0) return 0 ;;
+        *) print_error "Opción inválida" ;;
+    esac
 }
 
 # 3. Gestión de llaves SSH para VPS
@@ -588,6 +804,93 @@ close_tunnels() {
         print_success "Todos los túneles han sido cerrados"
     else
         print_warning "Operación cancelada"
+    fi
+}
+
+# 12. Verificar estado de túneles
+check_tunnel_status() {
+    local quiet_mode="${1:-false}"
+    
+    if [[ "$quiet_mode" != "true" ]]; then
+        print_header "🔍 ESTADO DE TÚNELES SSH"
+    fi
+    
+    local pg_tunnel_active=false
+    local mysql_tunnel_active=false
+    local pg_pid=""
+    local mysql_pid=""
+    local pg_uptime=""
+    local mysql_uptime=""
+    
+    # Verificar túnel PostgreSQL
+    if pgrep -f "ssh.*-L ${PG_LOCAL_PORT}:localhost:${PG_REMOTE_PORT}" > /dev/null 2>&1; then
+        pg_tunnel_active=true
+        pg_pid=$(pgrep -f "ssh.*-L ${PG_LOCAL_PORT}:localhost:${PG_REMOTE_PORT}")
+        # Obtener tiempo de actividad del proceso
+        pg_uptime=$(ps -p "$pg_pid" -o etime= 2>/dev/null | xargs)
+    fi
+    
+    # Verificar túnel MySQL
+    if pgrep -f "ssh.*-L ${MYSQL_LOCAL_PORT}:localhost:${MYSQL_REMOTE_PORT}" > /dev/null 2>&1; then
+        mysql_tunnel_active=true
+        mysql_pid=$(pgrep -f "ssh.*-L ${MYSQL_LOCAL_PORT}:localhost:${MYSQL_REMOTE_PORT}")
+        mysql_uptime=$(ps -p "$mysql_pid" -o etime= 2>/dev/null | xargs)
+    fi
+    
+    # Mostrar estado PostgreSQL
+    echo -e "${BOLD}${CYAN}═══ PostgreSQL ═══${NC}"
+    if $pg_tunnel_active; then
+        echo -e "  Estado:         ${GREEN}✅ ACTIVO${NC}"
+        echo -e "  Puerto local:   ${WHITE}${PG_LOCAL_PORT}${NC}"
+        echo -e "  Puerto remoto:  ${WHITE}${PG_REMOTE_PORT}${NC}"
+        echo -e "  PID:            ${WHITE}${pg_pid}${NC}"
+        echo -e "  Tiempo activo:  ${WHITE}${pg_uptime}${NC}"
+        
+        # Verificar si el puerto está realmente escuchando
+        if nc -z localhost "$PG_LOCAL_PORT" 2>/dev/null; then
+            echo -e "  Conexión:       ${GREEN}✔ Puerto escuchando${NC}"
+        else
+            echo -e "  Conexión:       ${YELLOW}⚠ Proceso activo pero puerto no responde${NC}"
+        fi
+    else
+        echo -e "  Estado:         ${RED}❌ INACTIVO${NC}"
+        echo -e "  Puerto local:   ${WHITE}${PG_LOCAL_PORT}${NC}"
+    fi
+    
+    echo ""
+    
+    # Mostrar estado MySQL
+    echo -e "${BOLD}${CYAN}═══ MySQL ═══${NC}"
+    if $mysql_tunnel_active; then
+        echo -e "  Estado:         ${GREEN}✅ ACTIVO${NC}"
+        echo -e "  Puerto local:   ${WHITE}${MYSQL_LOCAL_PORT}${NC}"
+        echo -e "  Puerto remoto:  ${WHITE}${MYSQL_REMOTE_PORT}${NC}"
+        echo -e "  PID:            ${WHITE}${mysql_pid}${NC}"
+        echo -e "  Tiempo activo:  ${WHITE}${mysql_uptime}${NC}"
+        
+        if nc -z localhost "$MYSQL_LOCAL_PORT" 2>/dev/null; then
+            echo -e "  Conexión:       ${GREEN}✔ Puerto escuchando${NC}"
+        else
+            echo -e "  Conexión:       ${YELLOW}⚠ Proceso activo pero puerto no responde${NC}"
+        fi
+    else
+        echo -e "  Estado:         ${RED}❌ INACTIVO${NC}"
+        echo -e "  Puerto local:   ${WHITE}${MYSQL_LOCAL_PORT}${NC}"
+    fi
+    
+    if [[ "$quiet_mode" != "true" ]]; then
+        print_separator
+        
+        # Resumen
+        if $pg_tunnel_active || $mysql_tunnel_active; then
+            local active_count=0
+            $pg_tunnel_active && ((active_count++))
+            $mysql_tunnel_active && ((active_count++))
+            echo -e "\n${GREEN}${BOLD}✔ ${active_count} túnel(es) activo(s)${NC}"
+        else
+            echo -e "\n${YELLOW}ℹ No hay túneles activos${NC}"
+            echo -e "${WHITE}Usa la opción 2 del menú para abrir un túnel${NC}"
+        fi
     fi
 }
 
@@ -1336,6 +1639,8 @@ show_menu() {
     echo -e "${GREEN}  9)${NC} ⚙️  Configuración"
     echo -e "${GREEN} 10)${NC} 🛡️  Auditoría de Seguridad"
     echo -e "${GREEN} 11)${NC} 💾 Backup de Base de Datos"
+    echo -e "${GREEN} 12)${NC} 🔍 Verificar túneles activos"
+    echo -e "${GREEN} 13)${NC} 🔄 Túneles persistentes (auto-reconexión)"
     echo -e "${BLUE}────────────────────────────────────────${NC}"
     echo -e "${RED}  0)${NC} 🚪 Salir"
     echo ""
@@ -1349,9 +1654,38 @@ main() {
     # Validar configuración al inicio
     validate_env
     
+    # Soportar argumentos de línea de comando
+    if [[ $# -gt 0 ]]; then
+        case "$1" in
+            status|st)
+                print_header "🔍 ESTADO RÁPIDO DE TÚNELES"
+                check_tunnel_status
+                echo ""
+                exit 0
+                ;;
+            help|--help|-h)
+                echo -e "${BOLD}${WHITE}VPS Manager - Uso${NC}\n"
+                echo -e "${GREEN}Modo interactivo:${NC}"
+                echo -e "  ./manager.sh\n"
+                echo -e "${GREEN}Comandos rápidos:${NC}"
+                echo -e "  ./manager.sh status    - Ver estado de túneles"
+                echo -e "  ./manager.sh st        - Alias de status"
+                echo -e "  ./manager.sh help      - Mostrar esta ayuda"
+                echo ""
+                exit 0
+                ;;
+            *)
+                print_error "Comando desconocido: $1"
+                echo -e "${WHITE}Usa './manager.sh help' para ver comandos disponibles${NC}"
+                exit 1
+                ;;
+        esac
+    fi
+    
+    # Modo interactivo
     while true; do
         show_menu
-        echo -e -n "${YELLOW}Selecciona una opción [0-11]: ${NC}"
+        echo -e -n "${YELLOW}Selecciona una opción [0-13]: ${NC}"
         read -r choice
         
         case $choice in
@@ -1366,13 +1700,15 @@ main() {
             9) run_configuration ;;
             10) security_audit ;;
             11) db_backup_menu ;;
+            12) check_tunnel_status ;;
+            13) persistent_tunnel_menu ;;
             0)
                 echo ""
                 print_success "¡Hasta luego! 👋"
                 exit 0
                 ;;
             *)
-                print_error "Opción inválida. Por favor selecciona 0-11"
+                print_error "Opción inválida. Por favor selecciona 0-13"
                 ;;
         esac
         
