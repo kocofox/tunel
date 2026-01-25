@@ -55,7 +55,8 @@ native_vhost_manager() {
         # Write remote file logic (simplified for module porting)
         local tmp_file="/tmp/$domain"
         echo "$config" > "$tmp_file"
-        scp -P "$VPS_PORT" "$tmp_file" "${VPS_USER}@${VPS_IP}:/etc/nginx/sites-available/$domain"
+        local scp_cmd=$(build_scp_cmd)
+        $scp_cmd "$tmp_file" "${VPS_USER}@${VPS_IP}:/etc/nginx/sites-available/$domain"
         $ssh_cmd "${VPS_USER}@${VPS_IP}" "ln -s /etc/nginx/sites-available/$domain /etc/nginx/sites-enabled/ && systemctl reload nginx"
         rm "$tmp_file"
         print_success "VHost creado para $domain"

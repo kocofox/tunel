@@ -400,6 +400,44 @@ local_service_grid() {
 local_domain_manager() {
     print_header "🌐 GESTOR DE DOMINIOS LOCALES (/etc/hosts)"
     
+    if [[ ! -w /etc/hosts ]]; then
+        print_warning "Se requieren permisos de root para editar hosts."
+        echo "Por favor ejecuta sudo ./manager.sh o ingresa contraseña cuando se pida."
+    fi
+    
+    echo -e "hosts actuales apuntando a 127.0.0.1:"
+    grep "127.0.0.1" /etc/hosts
+    
+    echo -e "\nAcciones:"
+    echo "1) Agregar dominio (app.test -> 127.0.0.1)"
+    echo "2) Eliminar dominio"
+    echo "0) Volver"
+    read -r op
+    
+    case $op in
+        1)
+            echo "Dominio a mapear (ej: mi-api.test):"
+            read -r dom
+            # Check if exists
+            if grep -q "$dom" /etc/hosts; then
+                print_error "El dominio ya existe."
+            else
+                echo "127.0.0.1 $dom" | sudo tee -a /etc/hosts >/dev/null
+                print_success "$dom mapeado a 127.0.0.1"
+                # Flush DNS on mac
+                [[ "$(get_local_os)" == "mac" ]] && sudo killall -HUP mDNSResponder
+            fi
+            ;;
+        2)
+            echo "Dominio a eliminar:"
+            read -r dom
+            # Remove line containing domain (careful!)
+            sudo sed -i.bak "/$dom/d" /etc/hosts
+            print_success "$dom eliminado"
+            ;;
+    esac
+}
+
 #-------------------------------------------------------------------------------
 # UTILITIES: SUPERPOWERS
 #-------------------------------------------------------------------------------

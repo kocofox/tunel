@@ -65,39 +65,60 @@ create_tunnel() {
     local remote_port="$3"
     local icon="$4"
     
-    # Verificar si ya existe un túnel activo
-    if pgrep -f "ssh.*-L ${local_port}:localhost:${remote_port}" > /dev/null; then
-        print_warning "Ya existe un túnel ${db_name} activo en el puerto local ${local_port}"
-        return 0
+    # Pre-flight: Check if port is actually free
+    # Sometimes pgrep fails if the command string puts arguments in different order
+    # so we rely on finding WHO is holding the port.
+    
+    local blocking_pid=""
+    if command -v lsof >/dev/null; then
+        blocking_pid=$(lsof -t -i:${local_port} 2>/dev/null)
+    elif command -v netstat >/dev/null; then
+        # Windows/Linux fallback text parsing (simplified)
+        blocking_pid=$(netstat -anv 2>/dev/null | grep ".${local_port} " | grep "LISTEN" | awk '{print $9}' | head -1)
+    fi
+
+    if [[ -n "$blocking_pid" ]]; then
+        print_warning "El puerto ${local_port} está ocupado por el PID ${blocking_pid}."
+        print_info "Liberando puerto automáticamente (Matando proceso zombie)..."
+        kill -9 "$blocking_pid" 2>/dev/null
+        sleep 1
     fi
     
-    print_info "Creando túnel SSH robusto para ${db_name}..."
-    print_info "  Puerto local:  ${local_port}"
-    print_info "  Puerto remoto: ${remote_port}"
+    print_info "Creando túnel SSH para ${db_name}..."
     
-    local ssh_cmd="ssh -f -N -L ${local_port}:localhost:${remote_port} -p $VPS_PORT"
-    ssh_cmd="$ssh_cmd -o ControlMaster=auto -o ControlPath=$SSH_CONTROL_PATH -o ControlPersist=$SSH_CONTROL_PERSIST"
-    ssh_cmd="$ssh_cmd -o ServerAliveInterval=$SSH_KEEPALIVE_INTERVAL"
-    ssh_cmd="$ssh_cmd -o ServerAliveCountMax=$SSH_KEEPALIVE_COUNT"
-    ssh_cmd="$ssh_cmd -o TCPKeepAlive=yes"
-    ssh_cmd="$ssh_cmd -o ExitOnForwardFailure=yes"
+    # Simplest command configuration
+    local ssh_cmd="ssh -f -N -L ${local_port}:localhost:${remote_port} -p ${VPS_PORT} -o StrictHostKeyChecking=no -o ExitOnForwardFailure=yes"
     
     if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
+        # Key mode
         ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"
+        $ssh_cmd "${VPS_USER}@${VPS_IP}"
+    elif [[ -n "$SSH_PASS" ]]; then
+        # Password mode using sshpass
+        if ! command -v sshpass >/dev/null; then
+            print_error "Se requiere 'sshpass' para autenticación por contraseña."
+            return 1
+        fi
+        sshpass -p "$SSH_PASS" $ssh_cmd "${VPS_USER}@${VPS_IP}"
+    else
+        # Interactive mode
+        $ssh_cmd "${VPS_USER}@${VPS_IP}"
     fi
     
-    $ssh_cmd "${VPS_USER}@${VPS_IP}"
-    
     if [[ $? -eq 0 ]]; then
-        sleep 1
-        if nc -z localhost "$local_port" 2>/dev/null; then
-            print_success "${icon} Túnel ${db_name} creado exitosamente"
+        print_info "Verificando..."
+        sleep 2
+        # Check process existence explicitly instead of just port
+        if pgrep -f "ssh.*-L ${local_port}:localhost:${remote_port}" > /dev/null; then
+            print_success "${icon} Túnel ${db_name} ESTABLECIDO."
         else
-            print_warning "Túnel creado pero no se pudo verificar la conexión"
+            print_error "El proceso del túnel murió. Posibles causas:"
+            print_info "  - Contraseña incorrecta"
+            print_info "  - Puerto remoto $remote_port cerrado o no permitido"
+            print_info "  - Puerto local $local_port ocupado (aunque se verificó)"
         fi
     else
-        print_error "Error al crear el túnel ${db_name}"
-        return 1
+        print_error "Error al iniciar el comando SSH."
     fi
 }
 
@@ -144,10 +165,17 @@ create_persistent_tunnel() {
         while true; do
             if ! pgrep -f "ssh.*-L ${local_port}:localhost:${remote_port}" > /dev/null 2>&1; then
                 echo "[$(date)] Túnel caído, reconectando..." >> "$tunnel_log_file"
-                # SSH Cmd construction (same as build but inline for subshell)
-                local ssh_cmd="ssh -f -N -L ${local_port}:localhost:${remote_port} -p $VPS_PORT -o StrictHostKeyChecking=no"
-                if [[ -n "$SSH_KEY_PATH" ]]; then ssh_cmd="$ssh_cmd -i $SSH_KEY_PATH"; fi
-                $ssh_cmd "${VPS_USER}@${VPS_IP}" >> "$tunnel_log_file" 2>&1
+                
+                local ssh_opts="-f -N -L ${local_port}:localhost:${remote_port} -p ${VPS_PORT} -o StrictHostKeyChecking=no"
+                local cmd="ssh ${ssh_opts}"
+                
+                if [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]]; then
+                    $cmd -i "$SSH_KEY_PATH" "${VPS_USER}@${VPS_IP}" >> "$tunnel_log_file" 2>&1
+                elif [[ -n "$SSH_PASS" ]]; then
+                    sshpass -p "$SSH_PASS" $cmd "${VPS_USER}@${VPS_IP}" >> "$tunnel_log_file" 2>&1
+                else
+                    $cmd "${VPS_USER}@${VPS_IP}" >> "$tunnel_log_file" 2>&1
+                fi
             fi
             sleep "$PERSISTENT_TUNNEL_CHECK_INTERVAL"
         done

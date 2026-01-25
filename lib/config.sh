@@ -221,7 +221,8 @@ test_connection() {
     
     print_separator
     
-    if ssh $ssh_opts -p "$VPS_PORT" "${VPS_USER}@${VPS_IP}" "echo 'Conexión exitosa'" 2>/dev/null; then
+    local check_cmd=$(build_ssh_cmd)
+    if $check_cmd "${VPS_USER}@${VPS_IP}" "echo 'Conexión exitosa'" 2>/dev/null; then
         print_success "¡Conexión exitosa al VPS!"
     else
         print_error "No se pudo conectar al VPS"
