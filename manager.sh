@@ -164,7 +164,8 @@ main() {
                esac
                ;;
             8) manage_vps_ssh_keys ;;
-            9) 
+            9) run_configuration ;;
+            10) 
                # Submenú Git
                echo -e "\n${BOLD}${CYAN}🐙 GIT MANAGER${NC}"
                echo -e "${GREEN} 1)${NC} 🚀 Deploy (Clone/Pull)"
@@ -175,7 +176,6 @@ main() {
                    2) manage_git_keys ;;
                esac
                ;;
-            10) manage_git_keys ;; # Moved Git Manager here for layout balance
             11) upload_file ;;
             12) download_file ;;
             13) local_doctor ;;
