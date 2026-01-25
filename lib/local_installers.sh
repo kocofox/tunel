@@ -134,6 +134,36 @@ install_local_php() {
         # We might need chocolatey or scoop for specific versions, but let's try winget best effort or specific IDs if known
         print_info "En Windows (Winget) se instalará la versión disponible..."
         cmd.exe /c "winget install XP89DCGQ3K6VLD" # Generic PHP ID often
+
+    elif [[ "$os" == "linux" ]]; then
+        if [ -f /etc/debian_version ]; then
+            # Debian/Ubuntu
+            print_info "Detectado Debian/Ubuntu. Usando apt..."
+            sudo apt-get update
+            
+            # Add repository for older/newer PHP if needed (ondrej/php)
+            if ! grep -q "ondrej/php" /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null; then
+                 print_info "Agregando PPA ondrej/php..."
+                 sudo apt-get install -y software-properties-common
+                 sudo add-apt-repository -y ppa:ondrej/php
+                 sudo apt-get update
+            fi
+            
+            sudo apt-get install -y "php$target_ver" "php$target_ver-cli" "php$target_ver-common" "php$target_ver-curl" "php$target_ver-mbstring" "php$target_ver-mysql" "php$target_ver-xml" "php$target_ver-zip"
+            
+            if ! command -v composer >/dev/null; then
+                print_info "Instalando Composer..."
+                sudo apt-get install -y composer
+            fi
+            
+        elif [ -f /etc/redhat-release ]; then
+            # CentOS/Fedora/RHEL
+            print_info "Detectado RHEL/Fedora. Usando dnf..."
+            sudo dnf install -y "php" "php-cli" "php-common" "composer"
+            print_warning "En Fedora/RHEL la selección de versión específica es más compleja (streams)."
+        else
+            print_error "Distro no soportada automáticamente. Instala PHP manualmnete."
+        fi
     fi
     
     print_success "PHP $target_ver instalado."
@@ -147,6 +177,13 @@ install_local_python() {
         brew install python3
     elif [[ "$os" == "win" ]]; then
         cmd.exe /c "winget install Python.Python.3"
+    elif [[ "$os" == "linux" ]]; then
+        if [ -f /etc/debian_version ]; then
+            sudo apt-get update
+            sudo apt-get install -y python3 python3-pip python3-venv
+        elif [ -f /etc/redhat-release ]; then
+            sudo dnf install -y python3 python3-pip
+        fi
     fi
 }
 

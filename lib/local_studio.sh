@@ -341,38 +341,56 @@ local_service_grid() {
     local os=$(get_local_os)
     
     if [[ "$os" == "mac" ]]; then
+        # ... Mac Logic (Existing) ...
         if ! command -v brew >/dev/null; then
             print_error "Se requiere Homebrew para gestionar servicios en Mac."
             return
         fi
-        
         echo -e "${BOLD}Servicios Homebrew:${NC}"
         brew services list
-        
-        echo -e "\n${YELLOW}Acciones:${NC}"
-        echo "1) Iniciar servicio..."
-        echo "2) Detener servicio..."
-        echo "3) Reiniciar todo"
-        echo "0) Volver"
-        read -r op
-        case $op in
-            1) 
-                echo "Nombre del servicio (ej: mysql):"
-                read -r svc
-                brew services start "$svc"
-                ;;
-            2)
-                echo "Nombre del servicio:"
-                read -r svc
-                brew services stop "$svc"
-                ;;
-            3)
-                brew services restart --all
-                ;;
-        esac
+        # ... Reusing interface ...
+        local cmd_prefix="brew services"
+    elif [[ "$os" == "linux" ]]; then
+        if ! command -v systemctl >/dev/null; then
+             print_error "Systemd (systemctl) no encontrado."
+             return
+        fi
+        echo -e "${BOLD}Servicios Systemd (Principales):${NC}"
+        systemctl list-units --type=service --state=running | grep -E "nginx|apache|mysql|mariadb|php|docker|redis|postgresql"
+        local cmd_prefix="sudo systemctl"
     else
-        print_warning "El Service Grid actualmente solo soporta macOS (Homebrew)."
+        print_warning "El Service Grid actualmente soporta macOS y Linux (systemd)."
+        return
     fi
+    
+    echo -e "\n${YELLOW}Acciones:${NC}"
+    echo "1) Iniciar servicio..."
+    echo "2) Detener servicio..."
+    echo "3) Reiniciar servicio/todos"
+    echo "0) Volver"
+    read -r op
+    
+    case $op in
+        1) 
+            echo "Nombre del servicio (ej: mysql):"
+            read -r svc
+            if [[ "$os" == "mac" ]]; then $cmd_prefix start "$svc"; else $cmd_prefix start "$svc"; fi
+            ;;
+        2)
+            echo "Nombre del servicio:"
+            read -r svc
+            if [[ "$os" == "mac" ]]; then $cmd_prefix stop "$svc"; else $cmd_prefix stop "$svc"; fi
+            ;;
+        3)
+            if [[ "$os" == "mac" ]]; then
+                brew services restart --all
+            else
+                echo "Nombre del servicio a reiniciar:"
+                read -r svc
+                $cmd_prefix restart "$svc"
+            fi
+            ;;
+    esac
 }
 
 #-------------------------------------------------------------------------------

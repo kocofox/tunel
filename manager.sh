@@ -41,15 +41,12 @@ source "${SCRIPT_DIR}/lib/local_studio.sh"
 
 show_menu() {
     clear
-    echo -e "${BLUE}"
-    echo "                      █████                                    ████"
-    echo "                      █   ████                              ████   █"
-    echo "                      █      ████                        ████      █"
-    echo "                      █         ████                  ████         █"
+    # Fox Header
+    echo -e "${YELLOW}    |\\__/|       ${BOLD}${WHITE}VPS COMMANDER & LOCAL STUDIO v2.2${NC}"
+    echo -e "${YELLOW}   /     \\       ${CYAN}─────────────────────────────────${NC}"
+    echo -e "${YELLOW}  /_.~ ~,_\\      ${MAGENTA}by kocofox${NC}"
+    echo -e "${YELLOW}     \\@/         ${WHITE}Linux • Mac • Windows${NC}"
     echo -e "${NC}"
-    echo -e "${BOLD}${WHITE}               VPS COMMANDER & TOOLS v2.2${NC}"
-    echo -e "${MAGENTA}                         by kocofox${NC}"
-    echo ""
     echo -e -n "${WHITE}Servidor: ${GREEN}${VPS_USER}@${VPS_IP}:${VPS_PORT}${NC}  "
     show_connection_status
     echo ""
