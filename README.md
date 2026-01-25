@@ -56,7 +56,54 @@ Usa nuestro lanzador nativo que integra **WSL (Windows Subsystem for Linux)** au
 
 ---
 
-## 🛠️ Estructura del Proyecto
+## � Guía Rápida de Uso
+
+## 📚 Guía Rápida de Uso
+
+### 🐳 1. Dockerizar un Proyecto (Local)
+Transforma un proyecto legacy o nuevo en una arquitectura de contenedores moderna.
+
+**Pasos:**
+1.  Abre tu terminal en la raíz de tu proyecto (donde está el `package.json`, `composer.json` o `requirements.txt`).
+2.  Ejecuta `./manager.sh` y selecciona la **Opción 15 (Dockerizer)**.
+3.  Elige tu stack tecnológico:
+    *   **Laravel**: Genera Nginx, PHP-FPM, MySQL 8 y Redis.
+    *   **Node.js**: Genera contenedor para Express/Next.js.
+    *   **Python**: Genera entorno para Flask/Django.
+4.  El script detectará conflictos de puertos y generará los archivos `Dockerfile` y `docker-compose.yml`.
+5.  **Finalizar**: Ejecuta `docker-compose up -d --build` para levantar tu entorno.
+
+### 🚀 2. Desplegar a Producción (VPS)
+Nuestro **Git Deployer** es compatible con servidores "difíciles" (CWP, cPanel, Plesk) y servidores limpios (Ubuntu/Debian).
+
+**Pasos:**
+1.  Asegúrate de haber configurado tu VPS en la **Opción 9** del menú principal.
+2.  Ve a **10 (Gestor Git)** -> **1 (Deploy)**.
+3.  **Selecciona el destino inteligente**:
+    *   **Opción 2 (CWP/cPanel)**: Automáticamente busca en `/home/USUARIO/public_html`.
+    *   **Opción 3 (Plesk)**: Busca en `/var/www/vhosts/...`.
+4.  Ingresa la URL de tu repositorio (HTTPS o SSH).
+5.  **Post-Deploy**: El asistente te preguntará si quieres ejecutar acciones de producción:
+    *   `composer install --optimize-autoloader --no-dev`
+    *   `npm install && npm run build`
+    *   Corrección de permisos (`chown`) para evitar errores 500/403.
+
+### 🚇 3. Conectar a Base de Datos Remota (Túneles)
+Accede a bases de datos de producción sin exponer el puerto 3306/5432 al internet público.
+
+**Pasos:**
+1.  Ve a **7 (Gestor de Túneles)**.
+2.  Selecciona el motor: **1) PostgreSQL** o **2) MySQL**.
+3.  El sistema establecerá un túnel SSH encriptado en segundo plano.
+4.  **Conexión desde tu PC**:
+    *   **Host**: `127.0.0.1` (Localhost)
+    *   **Puerto**: `5433` (Postgres) o `3307` (MySQL) - *Nótese que usamos puertos alternos para no chocar con tus BD locales*.
+    *   **Usuario/Pass**: Las credenciales reales de tu base de datos remota.
+5.  Al terminar, usa la opción **4 (Cerrar Túneles)** para liberar los recursos.
+
+---
+
+## �🛠️ Estructura del Proyecto
 
 ```text
 ├── manager.sh              # Script Principal (Entrypoint)
