@@ -12,10 +12,42 @@ local_full_stack_audit() {
     echo -e "${CYAN}OS Local:${NC} $os_type | ${CYAN}Kernel:${NC} $(uname -r)"
     print_separator
     
-    echo -e "${BOLD}${CYAN}═══ ⚡ RUNTIMES ═══${NC}"
-    echo -n "Node.js: "; node -v 2>/dev/null || echo -e "${RED}No${NC}"
-    echo -n "PHP:     "; php -v 2>/dev/null | head -n1 | awk '{print $1 " " $2}' || echo -e "${RED}No${NC}"
-    echo -n "Python:  "; python3 --version 2>/dev/null || echo -e "${RED}No${NC}"
+    echo -e "${BOLD}${CYAN}═══ ⚡ RUNTIMES & TOOLS ═══${NC}"
+    
+    # NODE & ECOSYSTEM
+    echo -e "${BOLD}Node.js:${NC}"
+    echo -n "  • Current: "; node -v 2>/dev/null || echo -e "${RED}Not Installed${NC}"
+    
+    # Check NVM
+    export NVM_DIR="$HOME/.nvm"
+    if [ -s "$NVM_DIR/nvm.sh" ]; then
+        echo -n "  • NVM:     "
+        echo -e "${GREEN}Installed${NC} (Sourceable)"
+    elif command -v nvm >/dev/null; then
+         echo -n "  • NVM:     "
+         echo -e "${GREEN}Detected${NC} (In Path)"
+    else
+         echo -e "  • NVM:     ${YELLOW}Not Found${NC}"
+    fi
+    
+    # Check Package Managers
+    echo -n "  • npm:     "; npm -v 2>/dev/null || echo "-"
+    echo -n "  • yarn:    "; yarn -v 2>/dev/null || echo "-"
+    echo -n "  • pnpm:    "; pnpm -v 2>/dev/null || echo "-"
+    
+    echo ""
+    
+    # PHP & ECOSYSTEM
+    echo -e "${BOLD}PHP:${NC}"
+    echo -n "  • Binary:  "; php -v 2>/dev/null | head -n1 | awk '{print $1 " " $2}' || echo -e "${RED}Not Installed${NC}"
+    echo -n "  • Composer:"; composer --version 2>/dev/null | awk '{print $3}' || echo "No"
+    
+    echo ""
+    
+    # PYTHON
+    echo -e "${BOLD}Python:${NC}"
+    echo -n "  • Binary:  "; python3 --version 2>/dev/null || echo -e "${RED}Not Installed${NC}"
+    echo -n "  • Pip3:    "; pip3 --version 2>/dev/null | awk '{print $2}' || echo "No"
     
     echo -e "\n${BOLD}${CYAN}═══ 🐳 DOCKER ═══${NC}"
     if command -v docker >/dev/null; then

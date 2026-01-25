@@ -86,24 +86,34 @@ show_connection_status() {
     fi
 }
 
-# Env Validation
-validate_env() {
-    if [[ ! -f "$ENV_FILE" ]]; then
-        print_error "Archivo .env no encontrado en: $ENV_FILE"
-        print_info "Por favor copia .env.example a .env y configura tus credenciales."
-        exit 1
+# Env Management
+load_env() {
+    if [[ -f "$ENV_FILE" ]]; then
+        set -a
+        source "$ENV_FILE"
+        set +a
+    else
+        # No .env found, that's okay for first run
+        return 1
     fi
-    set -a
-    source "$ENV_FILE"
-    set +a
-    
-    local required_vars=("VPS_IP" "VPS_USER" "VPS_PORT")
-    for var in "${required_vars[@]}"; do
-        if [[ -z "${!var}" ]]; then
-            print_error "Variable requerida no definida: $var"
-            exit 1
-        fi
-    done
+}
+
+is_vps_configured() {
+    [[ -n "$VPS_IP" && -n "$VPS_USER" ]]
+}
+
+ensure_vps_config() {
+    if ! is_vps_configured; then
+        print_error "Configuración de VPS no detectada."
+        print_info "Por favor configura tu servidor en el Menú > Configuración."
+        return 1
+    fi
+}
+
+validate_env() {
+    # Deprecated compatibility wrapper, or strictly used for VPS commands
+    load_env
+    # We do NOT exit here anymore to allow Local usage
 }
 
 # OS Detectors

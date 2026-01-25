@@ -36,6 +36,26 @@ environment_architect() {
             [[ "$n_ver" == "3" ]] && node_arg="18"
             
             install_local_node "$node_arg"
+            
+            echo -e "\n${BOLD}¿Deseas instalar herramientas globales (CLIs)?${NC}"
+            echo -e "Selecciona las opciones separadas por espacio (ej: 1 3):"
+            echo -e "${GREEN} 1)${NC} create-vite (Vite)"
+            echo -e "${GREEN} 2)${NC} create-react-app"
+            echo -e "${GREEN} 3)${NC} @vue/cli (Vue.js)"
+            echo -e "${GREEN} 4)${NC} @angular/cli (Angular)"
+            echo -e "${GREEN} 5)${NC} typescript (Global)"
+            echo -e "${YELLOW} 0)${NC} Ninguna"
+            read -r tools_ch
+            
+            for t in $tools_ch; do
+                case $t in
+                    1) npm install -g create-vite; print_success "create-vite instalado" ;;
+                    2) npm install -g create-react-app; print_success "create-react-app instalado" ;;
+                    3) npm install -g @vue/cli; print_success "Vue CLI instalado" ;;
+                    4) npm install -g @angular/cli; print_success "Angular CLI instalado" ;;
+                    5) npm install -g typescript; print_success "TypeScript instalado" ;;
+                esac
+            done
             ;;
             
         2) # Backend
@@ -48,6 +68,35 @@ environment_architect() {
             [[ "$p_ver" == "3" ]] && php_arg="8.1"
             
             install_local_php "$php_arg"
+            
+            # Frameworks
+            echo -e "\n${BOLD}¿Instaladores de Frameworks?${NC}"
+            echo -e "Selecciona las opciones separadas por espacio (ej: 1):"
+            echo -e "${GREEN} 1)${NC} Laravel Installer"
+            echo -e "${GREEN} 2)${NC} WP-CLI (WordPress)"
+            echo -e "${YELLOW} 0)${NC} Ninguno"
+            read -r fw_ch
+            
+            for t in $fw_ch; do
+                case $t in
+                    1) 
+                       print_info "Instalando Laravel Installer..."
+                       composer global require laravel/installer
+                       print_success "Laravel CLI instalado"
+                       ;;
+                    2)
+                       print_info "Instalando WP-CLI..."
+                        if [[ "$(get_local_os)" == "mac" ]] && command -v brew >/dev/null; then
+                           brew install wp-cli
+                       else
+                           curl -O https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+                           chmod +x wp-cli.phar
+                           sudo mv wp-cli.phar /usr/local/bin/wp
+                       fi
+                       print_success "WP-CLI instalado"
+                       ;;
+                esac
+            done
             
             # Offer Valet on Mac
             if [[ "$(get_local_os)" == "mac" ]]; then
@@ -333,42 +382,137 @@ local_service_grid() {
 local_domain_manager() {
     print_header "🌐 GESTOR DE DOMINIOS LOCALES (/etc/hosts)"
     
-    if [[ ! -w /etc/hosts ]]; then
-        print_warning "Se requieren permisos de root para editar hosts."
-        echo "Por favor ejecuta sudo ./manager.sh o ingresa contraseña cuando se pida."
+#-------------------------------------------------------------------------------
+# UTILITIES: SUPERPOWERS
+#-------------------------------------------------------------------------------
+
+local_port_exterminator() {
+    print_header "🔫 EXTERMINADOR DE PUERTOS"
+    echo -e "Esta herramienta encuentra y elimina procesos que bloquean un puerto.\n"
+    
+    echo -e -n "${YELLOW}Ingresa el puerto a liberar (ej: 3000, 8080): ${NC}"
+    read -r port
+    
+    if [[ -z "$port" ]]; then
+        print_error "Debes ingresar un puerto."
+        return
     fi
     
-    echo -e "hosts actuales apuntando a 127.0.0.1:"
-    grep "127.0.0.1" /etc/hosts
+    print_info "Buscando procesos en el puerto $port..."
     
-    echo -e "\nAcciones:"
-    echo "1) Agregar dominio (app.test -> 127.0.0.1)"
-    echo "2) Eliminar dominio"
-    echo "0) Volver"
-    read -r op
+    local pid=""
+    local process_name=""
+    local os=$(get_local_os)
     
-    case $op in
-        1)
-            echo "Dominio a mapear (ej: mi-api.test):"
-            read -r dom
-            # Check if exists
-            if grep -q "$dom" /etc/hosts; then
-                print_error "El dominio ya existe."
-            else
-                echo "127.0.0.1 $dom" | sudo tee -a /etc/hosts >/dev/null
-                print_success "$dom mapeado a 127.0.0.1"
-                # Flush DNS on mac
-                [[ "$(get_local_os)" == "mac" ]] && sudo killall -HUP mDNSResponder
+    if [[ "$os" == "win" ]]; then
+        # Windows logic (netstat + taskkill)
+        # Note: Parsing netstat in git bash is tricky, simplifying for now
+        local win_pid=$(netstat -ano | grep ":$port" | awk '{print $5}' | head -n 1)
+        if [[ -n "$win_pid" && "$win_pid" != "0" ]]; then
+            pid="$win_pid"
+            process_name="Windows Process"
+        fi
+    else
+        # Mac / Linux (lsof)
+        if command -v lsof >/dev/null; then
+            pid=$(lsof -t -i:$port)
+            if [[ -n "$pid" ]]; then
+                process_name=$(ps -p $pid -o comm= 2>/dev/null)
             fi
-            ;;
-        2)
-            echo "Dominio a eliminar:"
-            read -r dom
-            # Remove line containing domain (careful!)
-            sudo sed -i.bak "/$dom/d" /etc/hosts
-            print_success "$dom eliminado"
-            ;;
-    esac
+        else
+            print_error "Comando 'lsof' no encontrado. Instálalo para usar esta función."
+            return
+        fi
+    fi
+    
+    if [[ -z "$pid" ]]; then
+        print_success "El puerto $port está libre."
+        return
+    fi
+    
+    echo -e "\n${RED}⚠️  PROCESO ENCONTRADO:${NC}"
+    echo -e "  PID:     ${BOLD}$pid${NC}"
+    echo -e "  Nombre:  ${BOLD}$process_name${NC}"
+    echo -e "  Puerto:  $port"
+    
+    echo -e "\n¿Deseas MATAR este proceso? (s/n): "
+    read -r kill_confirm
+    
+    if [[ "$kill_confirm" =~ ^[Ss]$ ]]; then
+        if [[ "$os" == "win" ]]; then
+            taskkill //PID "$pid" //F
+        else
+            kill -9 "$pid"
+        fi
+        print_success "Proceso eliminado. Puerto $port liberado."
+    else
+        print_warning "Operación cancelada."
+    fi
+}
+
+local_log_watcher() {
+    print_header "🕵️ VISOR DE LOGS (OJO DE HALCÓN)"
+    
+    local logs=()
+    local labels=()
+    
+    # 1. Laravel Logs
+    if [[ -f "storage/logs/laravel.log" ]]; then
+        logs+=("storage/logs/laravel.log")
+        labels+=("Laravel Project Log")
+    fi
+    
+    # 2. NPM Debug
+    if [[ -f "npm-debug.log" ]]; then
+        logs+=("npm-debug.log")
+        labels+=("NPM Debug Log")
+    fi
+    
+    # 3. System Nginx/Apache (Common paths)
+    if [[ -f "/var/log/nginx/error.log" ]]; then
+        logs+=("/var/log/nginx/error.log")
+        labels+=("System Nginx Error")
+    fi
+    
+    if [[ -f "/var/log/apache2/error.log" ]]; then
+        logs+=("/var/log/apache2/error.log")
+        labels+=("System Apache Error")
+    fi
+    
+    # 4. Custom
+    logs+=("CUSTOM")
+    labels+=("Ingresar ruta manual")
+    
+    echo -e "${BOLD}Logs detectados:${NC}"
+    local i=1
+    for label in "${labels[@]}"; do
+        echo -e "${GREEN} $i)${NC} $label"
+        ((i++))
+    done
+    echo -e "${RED} 0)${NC} Volver"
+    
+    echo -e -n "\n${YELLOW}Selecciona un log para ver (tail -f): ${NC}"
+    read -r ch
+    
+    if [[ "$ch" == "0" ]]; then return; fi
+    
+    if [[ "$ch" =~ ^[0-9]+$ ]] && [ "$ch" -le "${#logs[@]}" ]; then
+        local target_log="${logs[$((ch-1))]}"
+        
+        if [[ "$target_log" == "CUSTOM" ]]; then
+            echo -e "Ingresa la ruta del archivo:"
+            read -r target_log
+        fi
+        
+        if [[ -f "$target_log" ]]; then
+            print_header "Viendo: $target_log (Ctrl+C para salir)"
+            tail -f "$target_log"
+        else
+            print_error "Archivo no encontrado: $target_log"
+        fi
+    else
+        print_error "Opción inválida"
+    fi
 }
 
 #-------------------------------------------------------------------------------

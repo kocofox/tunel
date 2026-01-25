@@ -69,9 +69,10 @@ show_menu() {
     # Sección 2: Local Studio
     echo -e "${BOLD}${CYAN}💻 ESTUDIO DE DESARROLLO LOCAL${NC}"
     echo -e "${BLUE}──────────────────────────────────────${NC}"
-    echo -e "${GREEN} 13)${NC} 🩺 Doctor Local (Auditoría)         ${GREEN} 16)${NC} 🏗️  Arquitecto Entorno"
-    echo -e "${GREEN} 14)${NC} 🐳 Dockerizar Proyectos             ${GREEN} 17)${NC} 🎛️  Grid de Servicios"
-    echo -e "${GREEN} 15)${NC} 📥 Instaladores (Node/PHP)          ${GREEN} 18)${NC} 🌐 Gestor de Dominios"
+    echo -e "${GREEN} 13)${NC} 🩺 Doctor Local (Auditoría)         ${GREEN} 17)${NC} 🎛️  Grid de Servicios"
+    echo -e "${GREEN} 14)${NC} 🏗️  Arquitecto Entorno               ${GREEN} 18)${NC} 🌐 Gestor de Dominios"
+    echo -e "${GREEN} 15)${NC} 🐳 Dockerizar Proyectos             ${GREEN} 19)${NC} 🔫 Exterminador Puertos"
+    echo -e "${GREEN} 16)${NC} 📥 Instaladores (Node/PHP)          ${GREEN} 20)${NC} 🕵️  Visor de Logs"
     
     echo -e "${BLUE}────────────────────────────────────────────────────────────────────────${NC}"
     echo -e "${RED}  0)${NC} 🚪 Salir"
@@ -79,12 +80,53 @@ show_menu() {
 }
 
 #===============================================================================
+# FIRST RUN EXPERIENCE
+#===============================================================================
+
+first_run_wizard() {
+    clear
+    print_header "👋 ¡BIENVENIDO A VPS COMMANDER & LOCAL STUDIO!"
+    echo -e "${BOLD}${WHITE}Detecto que es tu primera vez por aquí.${NC}"
+    echo -e "Este script tiene dos superpoderes. ¿Cuál quieres configurar primero?\n"
+    
+    echo -e "${GREEN} 1)${NC} ☁️  Conectar a un Servidor VPS"
+    echo -e "     (Configurar IP, Usuario, Llaves SSH para despliegues)"
+    echo ""
+    echo -e "${GREEN} 2)${NC} 💻 Preparar mi Entorno Local"
+    echo -e "     (Instalar Node/PHP, Dockerizar proyectos, Hosts)"
+    echo ""
+    echo -e "${YELLOW} 3)${NC} ⏭️  Saltar al Menú Principal"
+    echo ""
+    
+    echo -e -n "${CYAN}Selecciona tu camino [1-3]: ${NC}"
+    read -r choice
+    
+    # Create empty .env if not exists to avoid asking again immediately
+    if [[ ! -f "$ENV_FILE" ]]; then
+        touch "$ENV_FILE"
+    fi
+    
+    case $choice in
+        1) run_configuration ;;
+        2) environment_architect ;;
+        *) return ;;
+    esac
+}
+
+#===============================================================================
 # MAIN
 #===============================================================================
 
 main() {
-    # Validar configuración al inicio
-    validate_env
+    # Cargar entorno
+    load_env
+    
+    # Detectar primera ejecución (si no hay VPS config y no hay archivo .env o está vacío)
+    if ! is_vps_configured && [[ ! -s "$ENV_FILE" ]]; then
+        first_run_wizard
+        # Recargar entorno por si se configuró algo
+        load_env
+    fi
     
     # Soportar argumentos de línea de comando
     if [[ $# -gt 0 ]]; then
@@ -179,7 +221,8 @@ main() {
             11) upload_file ;;
             12) download_file ;;
             13) local_doctor ;;
-            14) 
+            14) environment_architect ;;
+            15) 
                echo -e "\n${BOLD}${CYAN}🐳 DOCKERIZER & PROJECTS${NC}"
                echo -e "1) The Dockerizer\n2) Bootstrapper (New Project)\n0) Back"
                read -r d_ch
@@ -188,10 +231,11 @@ main() {
                    2) bootstrap_project ;;
                esac
                ;;
-            15) local_installers_menu ;;
-            16) environment_architect ;;
+            16) local_installers_menu ;;
             17) local_service_grid ;;
             18) local_domain_manager ;;
+            19) local_port_exterminator ;;
+            20) local_log_watcher ;;
             0)
                 echo ""
                 print_success "¡Hasta luego! 👋"
