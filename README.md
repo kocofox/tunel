@@ -78,7 +78,7 @@ Nuestro **Git Deployer** es compatible con servidores "difíciles" (CWP, cPanel,
 
 **Pasos:**
 1.  Asegúrate de haber configurado tu VPS en la **Opción 9** del menú principal.
-2.  Ve a **10 (Gestor Git)** -> **1 (Deploy)**.
+2.  Ve a **10 (Git & Deploy)** -> **1 (Deploy)**.
 3.  **Selecciona el destino inteligente**:
     *   **Opción 2 (CWP/cPanel)**: Automáticamente busca en `/home/USUARIO/public_html`.
     *   **Opción 3 (Plesk)**: Busca en `/var/www/vhosts/...`.

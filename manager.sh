@@ -58,7 +58,7 @@ show_menu() {
     echo -e "${GREEN} 2)${NC} 🌐 Gestor Servidor Web              ${GREEN} 7)${NC} 🔒 Gestor de Túneles"
     echo -e "${GREEN} 3)${NC} 🛡️  Auditoría Seguridad              ${GREEN} 8)${NC} 🔑 Llaves VPS"
     echo -e "${GREEN} 4)${NC} 💾 Gestor Base Datos                ${GREEN} 9)${NC} ⚙️  Configuración (.env)"
-    echo -e "${GREEN} 5)${NC} 🛠️  Herramientas Sistema             ${GREEN} 10)${NC} 🐙 Gestor Git"
+    echo -e "${GREEN} 5)${NC} 🛠️  Herramientas Sistema             ${GREEN} 10)${NC} 🚀 Git & Deploy"
     echo -e "                                        ${GREEN} 11)${NC} ⬆️  Subir Archivo"
     echo -e "                                        ${GREEN} 12)${NC} ⬇️  Descargar Archivo"
     echo ""
@@ -206,7 +206,7 @@ main() {
             9) run_configuration ;;
             10) 
                # Submenú Git
-               echo -e "\n${BOLD}${CYAN}🐙 GIT MANAGER${NC}"
+               echo -e "\n${BOLD}${CYAN}🐙 GIT & DEPLOY SUITE${NC}"
                echo -e "${GREEN} 1)${NC} 🚀 Deploy (Clone/Pull)"
                echo -e "${GREEN} 2)${NC} 🔑 Gestionar Llaves Git"
                read -r git_choice
