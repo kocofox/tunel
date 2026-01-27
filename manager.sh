@@ -55,10 +55,10 @@ show_menu() {
     echo -e "${BOLD}${CYAN}🚀 COMANDANTE VPS                       🛠️  CONEXIÓN & HERRAMIENTAS${NC}"
     echo -e "${BLUE}──────────────────                      ──────────────────${NC}"
     echo -e "${GREEN} 1)${NC} 🔬 Auditoría Completa               ${GREEN} 6)${NC} 🔗 Conexión Rápida SSH"
-    echo -e "${GREEN} 2)${NC} 🌐 Gestor Servidor Web              ${GREEN} 7)${NC} 🔒 Gestor de Túneles"
-    echo -e "${GREEN} 3)${NC} 🛡️  Auditoría Seguridad              ${GREEN} 8)${NC} 🔑 Llaves VPS"
+    echo -e "${GREEN} 2)${NC} 🌐 Gestor Servidor Web              ${GREEN} 7)${NC} 🔒 Gestor de Túneles (BD Remota)"
+    echo -e "${GREEN} 3)${NC} 🛡️  Auditoría Seguridad              ${GREEN} 8)${NC} 🔑 Acceso SSH (Tu PC ➡️ VPS)"
     echo -e "${GREEN} 4)${NC} 💾 Gestor Base Datos                ${GREEN} 9)${NC} ⚙️  Configuración (.env)"
-    echo -e "${GREEN} 5)${NC} 🛠️  Herramientas Sistema             ${GREEN} 10)${NC} 🚀 Git & Deploy"
+    echo -e "${GREEN} 5)${NC} 🛠️  Herramientas Sistema             ${GREEN} 10)${NC} 🚀 Despliegue (VPS ➡️ Git)"
     echo -e "                                        ${GREEN} 11)${NC} ⬆️  Subir Archivo"
     echo -e "                                        ${GREEN} 12)${NC} ⬇️  Descargar Archivo"
     echo ""
@@ -67,9 +67,10 @@ show_menu() {
     echo -e "${BOLD}${CYAN}💻 ESTUDIO DE DESARROLLO LOCAL${NC}"
     echo -e "${BLUE}──────────────────────────────────────${NC}"
     echo -e "${GREEN} 13)${NC} 🩺 Doctor Local (Auditoría)         ${GREEN} 17)${NC} 🎛️  Grid de Servicios"
-    echo -e "${GREEN} 14)${NC} 🏗️  Arquitecto Entorno               ${GREEN} 18)${NC} 🌐 Gestor de Dominios"
-    echo -e "${GREEN} 15)${NC} 🐳 Dockerizar Proyectos             ${GREEN} 19)${NC} 🔫 Exterminador Puertos"
+    echo -e "${GREEN} 14)${NC} 🏗️  Configurar Workspace (Setup)     ${GREEN} 18)${NC} 🌐 Gestor de Dominios"
+    echo -e "${GREEN} 15)${NC} 🚀 Despliegue Local (Launchpad)      ${GREEN} 19)${NC} 🔓 Liberar Puertos ocupados"
     echo -e "${GREEN} 16)${NC} 📥 Instaladores (Node/PHP)          ${GREEN} 20)${NC} 🕵️  Visor de Logs"
+    echo -e "                                        ${GREEN} 17)${NC} 🎛️  Control Servicios Local"
     
     echo -e "${BLUE}────────────────────────────────────────────────────────────────────────${NC}"
     echo -e "${RED}  0)${NC} 🚪 Salir"
@@ -175,11 +176,13 @@ main() {
                echo -e "${GREEN} 1)${NC} 🔥 Firewall Manager (Abrir Puertos)"
                echo -e "${GREEN} 2)${NC} 👁️  Log Viewer (Tiempo Real)"
                echo -e "${GREEN} 3)${NC} 🧹 System Updater & Cleaner"
+               echo -e "${GREEN} 4)${NC} 🩺 CWP Doctor (Fix MySQL/Panel)"
                read -r sys_choice
                case $sys_choice in
                    1) firewall_manager ;;
                    2) log_viewer ;;
                    3) system_updater ;;
+                   4) cwp_doctor ;;
                    *) print_error "Opción no válida" ;;
                esac
                ;;
@@ -206,9 +209,9 @@ main() {
             9) run_configuration ;;
             10) 
                # Submenú Git
-               echo -e "\n${BOLD}${CYAN}🐙 GIT & DEPLOY SUITE${NC}"
-               echo -e "${GREEN} 1)${NC} 🚀 Deploy (Clone/Pull)"
-               echo -e "${GREEN} 2)${NC} 🔑 Gestionar Llaves Git"
+               echo -e "\n${BOLD}${CYAN}🚀 DESPLIEGUE Y GIT (VPS ➡️ Nube)${NC}"
+               echo -e "${GREEN} 1)${NC} 📦 Desplegar Proyecto (Clone/Pull)"
+               echo -e "${GREEN} 2)${NC} 🔑 Autorizar VPS en GitHub/GitLab (Deploy Keys)"
                read -r git_choice
                case $git_choice in
                    1) git_deploy_wizard ;;
@@ -219,15 +222,7 @@ main() {
             12) download_file ;;
             13) local_doctor ;;
             14) environment_architect ;;
-            15) 
-               echo -e "\n${BOLD}${CYAN}🐳 DOCKERIZER & PROJECTS${NC}"
-               echo -e "1) The Dockerizer\n2) Bootstrapper (New Project)\n0) Back"
-               read -r d_ch
-               case $d_ch in
-                   1) the_dockerizer ;;
-                   2) bootstrap_project ;;
-               esac
-               ;;
+            15) local_deploy_menu ;;
             16) local_installers_menu ;;
             17) local_service_grid ;;
             18) local_domain_manager ;;

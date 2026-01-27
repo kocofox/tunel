@@ -48,6 +48,15 @@ print_separator() {
     echo -e "${BLUE}----------------------------------------${NC}"
 }
 
+log_activity() {
+    local msg="$1"
+    local timestamp=$(date "+%Y-%m-%d %H:%M:%S")
+    # Log to file if directory is writable, otherwise just ignore or echo
+    if [[ -w "${SCRIPT_DIR}" ]]; then
+        echo "[$timestamp] $msg" >> "${SCRIPT_DIR}/manager.log"
+    fi
+}
+
 # SSH Builders
 build_ssh_cmd() {
     local cmd="ssh -p ${VPS_PORT} -o StrictHostKeyChecking=no -o ControlMaster=auto -o ControlPath=${SSH_CONTROL_PATH} -o ControlPersist=${SSH_CONTROL_PERSIST} -o ServerAliveInterval=${SSH_KEEPALIVE_INTERVAL}"
@@ -157,5 +166,40 @@ get_local_os() {
         echo "win"
     else
         echo "linux"
+    fi
+}
+
+
+# Permission Helpers
+has_sudo() {
+    # Check if we can use sudo without password or if we are root
+    if [[ $EUID -eq 0 ]]; then return 0; fi
+    if command -v sudo >/dev/null 2>&1; then
+        return 0
+    fi
+    return 1
+}
+
+run_priv() {
+    local cmd="$@"
+    if [[ $EUID -eq 0 ]]; then
+        $cmd
+    elif command -v sudo >/dev/null 2>&1; then
+        # Try sudo, if fails (password rejection), soft fail
+        sudo -n $cmd 2>/dev/null || sudo $cmd
+    else
+        print_warning "Sin permisos de root/sudo para: $cmd"
+        print_info "Intentando ejecutar como usuario actual..."
+        $cmd
+    fi
+}
+
+ensure_write_perm() {
+    local path="$1"
+    if [[ ! -w "$path" ]]; then
+        if ! has_sudo; then
+            print_error "No tengo permisos de escritura en $path y no hay sudo."
+            return 1
+        fi
     fi
 }

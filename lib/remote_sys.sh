@@ -205,11 +205,195 @@ system_updater() {
 
 manage_vps_ssh_keys() {
     print_header "🔑 GESTIÓN SSH VPS"
-    print_info "Esta función permite agregar tu llave pública al authorized_keys del VPS."
     
-    if [[ ! -f "$HOME/.ssh/id_rsa.pub" && ! -f "$HOME/.ssh/id_ed25519.pub" ]]; then
-        print_warning "No se detectó llave pública local estándar."
+    # 1. Check if we already have access
+    print_info "Verificando acceso actual..."
+    # We use a trick: try to connect with the identity file if it exists, or just try.
+    # Note: 'build_ssh_cmd' usually adds sshpass if password is set, we want to test WITHOUT password if possible 
+    # to see if keys work.
+    
+    local key_file=""
+    
+    # Detect available keys
+    local keys=()
+    while IFS= read -r -d '' file; do
+        keys+=("$file")
+    done < <(find "$HOME/.ssh" -maxdepth 1 -name "*.pub" -print0)
+    
+    if [ ${#keys[@]} -eq 0 ]; then
+        print_warning "No tienes llaves SSH generadas."
+        echo "¿Generar nueva llave (Ed25519)? (s/n)"
+        read -r gen
+        if [[ "$gen" =~ ^[Ss]$ ]]; then
+            ssh-keygen -t ed25519 -f "$HOME/.ssh/id_ed25519" -N ""
+            key_file="$HOME/.ssh/id_ed25519.pub"
+        else
+            return
+        fi
+    else
+        echo -e "${BOLD}Selecciona la llave SSH a utilizar:${NC}"
+        local i=1
+        for k in "${keys[@]}"; do
+            echo -e "${GREEN} $i)${NC} $(basename "$k")"
+            ((i++))
+        done
+        echo -e "${GREEN} 0)${NC} Generar nueva llave"
+        
+        read -r k_opt
+        
+        if [[ "$k_opt" == "0" ]]; then
+             echo "Nombre de la nueva llave (ej: id_pro):"
+             read -r new_name
+             if [[ -z "$new_name" ]]; then new_name="id_ed25519"; fi
+             ssh-keygen -t ed25519 -f "$HOME/.ssh/$new_name" -N ""
+             key_file="$HOME/.ssh/$new_name.pub"
+        elif [[ "$k_opt" =~ ^[0-9]+$ ]] && [ "$k_opt" -le "${#keys[@]}" ]; then
+             key_file="${keys[$((k_opt-1))]}"
+        else
+             print_error "Opción inválida."
+             return
+        fi
+    fi
+    
+    print_info "Usando llave: $key_file"
+
+    # Check Key connection
+    if ssh -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=no -i "${key_file%.pub}" "${VPS_USER}@${VPS_IP}" exit 2>/dev/null; then
+        print_success "¡Tu llave SSH ya está autorizada en el VPS!"
+        echo -e "No es necesario hacer nada más. ✅"
         return
     fi
-    ssh-copy-id -p "$VPS_PORT" "${VPS_USER}@${VPS_IP}"
+    
+    print_info "Instalando llave pública..."
+    
+    # Run ssh-copy-id but handle output
+    # If using sshpass is an option, we use it to avoid asking password again if we have it
+    if [[ -n "$SSH_PASS" ]]; then
+        if command -v sshpass >/dev/null; then
+            export SSHPASS="$SSH_PASS"
+            # Try to install with sshpass
+            if sshpass -e ssh-copy-id -p "$VPS_PORT" -o StrictHostKeyChecking=no -i "$key_file" "${VPS_USER}@${VPS_IP}" >/dev/null 2>&1; then
+                 print_success "Llave instalada exitosamente (Automático)."
+                 return
+            fi
+            # If sshpass fails, it might be a Wrong Password in .env
+            print_warning "Fallo la autenticación automática con la contraseña del .env."
+            print_info "Intentando método manual..."
+        else
+            print_warning "Herramienta 'sshpass' no detectada."
+            print_info "Para usar tu contraseña del .env automáticamente, instala sshpass:"
+            echo -e "  Mac: ${CYAN}brew install hudochenkov/sshpass/sshpass${NC} (o similar)"
+            echo -e "  Linux: ${CYAN}sudo apt install sshpass${NC}"
+            print_info "Por ahora, ingresa tu contraseña manualmente:"
+        fi
+    fi
+    
+    # Interactive fallback
+    ssh-copy-id -p "$VPS_PORT" -o StrictHostKeyChecking=no -i "$key_file" "${VPS_USER}@${VPS_IP}"
+    
+    # Check result
+    if ssh -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=no -i "${key_file%.pub}" "${VPS_USER}@${VPS_IP}" exit 2>/dev/null; then
+        print_success "Llave instalada exitosamente."
+    else
+        print_error "No se pudo instalar la llave."
+    fi
+}
+
+cwp_doctor() {
+    print_header "🩺 CWP DOCTOR"
+    local ssh_cmd=$(build_ssh_cmd)
+    
+    # 1. Check CWP
+    if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -d /usr/local/cwpsrv ]"; then
+        print_error "No pareces tener CWP instalado en este servidor."
+        return
+    fi
+    
+    print_info "Analizando servicios CWP..."
+    
+    # 2. Check Disk Space (Common cause for SQL crash)
+    print_info "Espacio en disco:"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "df -h /"
+    
+    # 3. Check MySQL Status
+    print_info "Estado Database:"
+    if $ssh_cmd "${VPS_USER}@${VPS_IP}" "systemctl is-active --quiet mysqld || systemctl is-active --quiet mariadb"; then
+        print_success "Servicio SQL: CORRIENDO"
+    else
+        print_error "Servicio SQL: DETENIDO (Posible causa del error)"
+        echo -e "¿Intentar iniciar SQL? (s/n)"
+        read -r start_sql
+        if [[ "$start_sql" =~ ^[Ss]$ ]]; then
+             $ssh_cmd "${VPS_USER}@${VPS_IP}" "systemctl start mysqld || systemctl start mariadb"
+        fi
+    fi
+
+    # 4. Check Socket
+    if $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -S /var/lib/mysql/mysql.sock ]"; then
+        print_success "Socket MySQL: OK"
+    else
+        print_warning "Socket MySQL: NO ENCONTRADO (Error 2002)"
+    fi
+    
+    # 5. Restart CWP Services
+    echo -e "\n${BOLD}SOLUCIÓN RECOMENDADA:${NC}"
+    echo -e "El error indica que el panel no conecta con la DB interna."
+    echo -e "¿Ejecutar reinicio de servicios CWP (/scripts/restart_cwpsrv)? (s/n)"
+    read -r do_restart
+    
+    if [[ "$do_restart" =~ ^[Ss]$ ]]; then
+        print_info "Reiniciando servicios (tarda unos segundos)..."
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "sh /scripts/restart_cwpsrv"
+        print_success "Comando enviado."
+    fi
+    
+    # 6. Password Reset
+    echo -e "\n${YELLOW}¿Sigue fallando?${NC}"
+    echo -e "Si cambiaste la clave root de MySQL recientemente, CWP se desincronizó."
+    echo -e "¿Quieres sincronizar la clave (mysql_pwd_reset)? (s/n)"
+    read -r do_sync
+    
+    if [[ "$do_sync" =~ ^[Ss]$ ]]; then
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "/scripts/mysql_pwd_reset -q"
+        print_success "Claves sincronizadas."
+        
+        echo -e "¿Reiniciar CWP de nuevo para aplicar? (s/n)"
+        read -r re_again
+        [[ "$re_again" =~ ^[Ss]$ ]] && $ssh_cmd "${VPS_USER}@${VPS_IP}" "sh /scripts/restart_cwpsrv"
+    fi
+    
+
+    
+    # 7. Check FTP Server (Pure-FTPd / ProFTPD)
+    print_info "Estado Servidor FTP:"
+    local ftp_status="STOPPED"
+    
+    # Try multiple service names
+    if $ssh_cmd "${VPS_USER}@${VPS_IP}" "systemctl is-active --quiet pure-ftpd || systemctl is-active --quiet pure-ftpd-mysql || systemctl is-active --quiet proftpd"; then
+        ftp_status="RUNNING"
+    elif $ssh_cmd "${VPS_USER}@${VPS_IP}" "pgrep -x pure-ftpd >/dev/null || pgrep -x proftpd >/dev/null"; then
+        ftp_status="RUNNING_PROCESS"
+    fi
+     
+    if [[ "$ftp_status" == "RUNNING" ]]; then
+        print_success "Servicio FTP: CORRIENDO (Systemd)"
+    elif [[ "$ftp_status" == "RUNNING_PROCESS" ]]; then
+        print_success "Servicio FTP: CORRIENDO (Proceso detectado, sin servicio systemd)"
+    else
+        print_error "Servicio FTP: DETENIDO o NO ENCONTRADO"
+        echo -e "¿Intentar iniciar/reiniciar FTP (/scripts/restart_ftp)? (s/n)"
+        read -r start_ftp
+        if [[ "$start_ftp" =~ ^[Ss]$ ]]; then
+             $ssh_cmd "${VPS_USER}@${VPS_IP}" "sh /scripts/restart_ftp"
+             
+             # Re-check
+             if $ssh_cmd "${VPS_USER}@${VPS_IP}" "pgrep -x pure-ftpd >/dev/null || pgrep -x proftpd >/dev/null"; then
+                 print_success "FTP Iniciado correctamente (Proceso activo)."
+             else
+                 print_error "FTP no pudo iniciar. Revisa logs (/var/log/messages o /var/log/pure-ftpd.log)."
+             fi
+        fi
+    fi
+    
+    print_success "Diagnóstico finalizado."
 }

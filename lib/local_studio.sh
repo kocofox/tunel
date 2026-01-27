@@ -14,132 +14,167 @@ environment_architect() {
     echo -e "${BOLD}Este asistente configurará tu computadora automáticamente según tu perfil.${NC}"
     echo -e "Detectando sistema operativo... $(get_local_os)\n"
     
-    echo -e "${BOLD}¿Cuál es tu rol principal de desarrollo?${NC}"
-    echo -e "${BLUE}────────────────────────────────────────${NC}"
-    echo -e "${GREEN} 1)${NC} 🟡 Frontend Master (Node.js, React, Vue)"
-    echo -e "${GREEN} 2)${NC} 🐘 Backend Architect (PHP, Laravel, Composer)"
-    echo -e "${GREEN} 3)${NC} 🐍 Python Data/Scripting"
-    echo -e "${GREEN} 4)${NC} 🔥 Full Stack God (Instalar TODO)"
-    echo -e "${RED} 0)${NC} Cancelar"
-    echo ""
-    echo -e -n "${YELLOW}Selecciona tu perfil [1-4]: ${NC}"
-    read -r profile
+
     
-    case $profile in
-        1) # Frontend
-            print_header "🟡 PERFIL FRONTEND"
-            echo -e "¿Qué versión de Node prefieres como predeterminada?"
-            echo -e "1) LTS (Recomendado)  2) Latest  3) v18"
-            read -r n_ver
-            local node_arg="--lts"
-            [[ "$n_ver" == "2" ]] && node_arg="node"
-            [[ "$n_ver" == "3" ]] && node_arg="18"
-            
-            install_local_node "$node_arg"
-            
-            echo -e "\n${BOLD}¿Deseas instalar herramientas globales (CLIs)?${NC}"
-            echo -e "Selecciona las opciones separadas por espacio (ej: 1 3):"
-            echo -e "${GREEN} 1)${NC} create-vite (Vite)"
-            echo -e "${GREEN} 2)${NC} create-react-app"
-            echo -e "${GREEN} 3)${NC} @vue/cli (Vue.js)"
-            echo -e "${GREEN} 4)${NC} @angular/cli (Angular)"
-            echo -e "${GREEN} 5)${NC} typescript (Global)"
-            echo -e "${YELLOW} 0)${NC} Ninguna"
-            read -r tools_ch
-            
-            for t in $tools_ch; do
-                case $t in
-                    1) npm install -g create-vite; print_success "create-vite instalado" ;;
-                    2) npm install -g create-react-app; print_success "create-react-app instalado" ;;
-                    3) npm install -g @vue/cli; print_success "Vue CLI instalado" ;;
-                    4) npm install -g @angular/cli; print_success "Angular CLI instalado" ;;
-                    5) npm install -g typescript; print_success "TypeScript instalado" ;;
-                esac
-            done
-            ;;
-            
-        2) # Backend
-            print_header "🐘 PERFIL BACKEND (PHP)"
-            echo -e "¿Qué versión de PHP necesitas?"
-            echo -e "1) 8.3  2) 8.2  3) 8.1"
-            read -r p_ver
-            local php_arg="8.2"
-            [[ "$p_ver" == "1" ]] && php_arg="8.3"
-            [[ "$p_ver" == "3" ]] && php_arg="8.1"
-            
-            install_local_php "$php_arg"
-            
-            # Frameworks
-            echo -e "\n${BOLD}¿Instaladores de Frameworks?${NC}"
-            echo -e "Selecciona las opciones separadas por espacio (ej: 1):"
-            echo -e "${GREEN} 1)${NC} Laravel Installer"
-            echo -e "${GREEN} 2)${NC} WP-CLI (WordPress)"
-            echo -e "${YELLOW} 0)${NC} Ninguno"
-            read -r fw_ch
-            
-            for t in $fw_ch; do
-                case $t in
-                    1) 
-                       print_info "Instalando Laravel Installer..."
-                       composer global require laravel/installer
-                       print_success "Laravel CLI instalado"
-                       ;;
-                    2)
-                       print_info "Instalando WP-CLI..."
-                        if [[ "$(get_local_os)" == "mac" ]] && command -v brew >/dev/null; then
-                           brew install wp-cli
-                       else
-                           curl -O https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
-                           chmod +x wp-cli.phar
-                           sudo mv wp-cli.phar /usr/local/bin/wp
-                       fi
-                       print_success "WP-CLI instalado"
-                       ;;
-                esac
-            done
-            
-            # Offer Valet on Mac
-            if [[ "$(get_local_os)" == "mac" ]]; then
-                 echo -e "\n¿Deseas instalar Laravel Valet (Entorno ligero Nginx)? (s/n)"
-                 read -r install_valet
-                 if [[ "$install_valet" =~ ^[Ss]$ ]]; then
-                     composer global require laravel/valet
-                     valet install
-                     print_success "Laravel Valet instalado."
+    # --- MACOS PRE-CHECK ---
+    if [[ "$(get_local_os)" == "mac" ]] && ! xcode-select -p >/dev/null 2>&1; then
+        print_header "🍎 REQUISITO MAC DETECTADO"
+        print_warning "Para desarrollar en Mac, necesitas las 'Command Line Tools' (Git, Make, etc)."
+        echo -e "¿Deseas instalarlas ahora? (Abre un popup de Apple) (s/n)"
+        read -r install_xcode
+        if [[ "$install_xcode" =~ ^[Ss]$ ]]; then
+            xcode-select --install
+            print_info "Completa la instalación y presiona ENTER."
+            read -r
+        else
+            return
+        fi
+    fi
+
+    # --- LINUX PRE-CHECK ---
+    if [[ "$(get_local_os)" == "linux" ]]; then
+        print_header "🐧 REQUISITOS LINUX (ESENCIALES)"
+        if command -v apt-get >/dev/null; then
+            echo -e "¿Instalar 'build-essential', 'curl' y 'git'? (s/n)"
+            read -r inst_linux
+            if [[ "$inst_linux" =~ ^[Ss]$ ]]; then
+                sudo apt-get update && sudo apt-get install -y build-essential curl git
+            fi
+        fi
+        # Add dnf/yum support if needed here
+    fi
+
+    # --- WINDOWS PRE-CHECK ---
+    if [[ "$(get_local_os)" == "win" ]]; then
+        print_header "🪟 REQUISITOS WINDOWS"
+        if ! command -v winget >/dev/null; then
+            print_error "No se detectó 'winget'. Actualiza tu Windows (App Installer) para continuar."
+            return
+        else
+            print_success "Winget detectado."
+        fi
+    fi
+
+    # --- PACKAGE MANAGER CHECK ---
+    # Mac/Linux -> Job for Homebrew (Linuxbrew)
+    if [[ "$(get_local_os)" == "mac" || "$(get_local_os)" == "linux" ]]; then
+        if ! command -v brew >/dev/null 2>&1; then
+             print_header "🍺 REQUISITO: HOMEBREW"
+             print_info "Homebrew es el estándar para instalar herramientas (incluso en Linux)."
+             echo -e "¿Instalar Homebrew ahora? (s/n)"
+             read -r install_brew
+             if [[ "$install_brew" =~ ^[Ss]$ ]]; then
+                 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+                 # Env Config...
+                 local shell_rc="$HOME/.bashrc"
+                 [[ "$SHELL" == *"zsh"* ]] && shell_rc="$HOME/.zshrc"
+                 
+                 echo "Configurando PATH en $shell_rc..."
+                 if [[ "$(get_local_os)" == "mac" ]]; then
+                     echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> "$shell_rc"
+                     eval "$(/opt/homebrew/bin/brew shellenv)"
+                 else
+                     echo 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"' >> "$shell_rc"
+                     eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
                  fi
-            fi
-            ;;
-            
-        3) # Python
-            print_header "🐍 PERFIL PYTHON"
-            install_local_python
-            print_info "Instalando virtualenv..."
-            pip3 install virtualenv
-            ;;
-            
-        4) # Full Stack
-            print_header "🔥 PERFIL FULL STACK"
-            print_info "Esto instalará Node.js, PHP y Python..."
-            
-            # Node defaults to LTS
-            install_local_node "--lts"
-            
-            # PHP defaults to 8.2 (most common)
-            install_local_php "8.2"
-            
-            # Python standard
-            install_local_python
-            
-            if [[ "$(get_local_os)" == "mac" ]]; then
-                echo -e "\n¿Instalar Laravel Valet? (s/n)"
-                read -r v_ch
-                [[ "$v_ch" =~ ^[Ss]$ ]] && { composer global require laravel/valet; valet install; }
-            fi
-            ;;
-            
-        0) return ;;
-        *) print_error "Opción no válida" ;;
+             fi
+        fi
+    fi
+    
+    # --- TERMINAL UPGRADE ---
+    print_header "🖥️  MEJORA TU TERMINAL"
+    local os=$(get_local_os)
+    
+    if [[ "$os" == "mac" && ! -d "/Applications/iTerm.app" ]]; then
+        echo -e "Recomendación: ${BOLD}iTerm2${NC}. ¿Instalar? (s/n)"
+        read -r ch
+        [[ "$ch" =~ ^[Ss]$ ]] && brew install --cask iterm2
+    elif [[ "$os" == "win" ]]; then
+        print_info "Recomendación: Windows Terminal."
+        echo -e "¿Instalar Windows Terminal via Winget? (s/n)"
+        read -r ch
+        [[ "$ch" =~ ^[Ss]$ ]] && cmd.exe /c "winget install Microsoft.WindowsTerminal"
+    fi
+    
+    # --- OH MY ZSH (Mac/Linux Only usually) ---
+    if [[ "$os" != "win" ]]; then
+        if [[ "$SHELL" == *"zsh"* && ! -d "$HOME/.oh-my-zsh" ]]; then
+            print_header "🎨 OH MY ZSH"
+            echo -e "¿Instalar Oh My Zsh? (s/n)"
+            read -r omz
+            [[ "$omz" =~ ^[Ss]$ ]] && sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
+        fi
+    fi
+
+    # --- GIT IDENTITY ---
+    if ! git config --global user.name >/dev/null; then
+        print_header "👤 IDENTIDAD GIT (Commits)"
+        echo "Nombre para tus commits (ej: Juan Perez):"
+        read -r git_name
+        echo "Email para tus commits (ej: juan@email.com):"
+        read -r git_email
+        git config --global user.name "$git_name"
+        git config --global user.email "$git_email"
+        print_success "Git configurado: $git_name <$git_email>"
+    fi
+    
+    # --- SSH KEYS (Local -> GitHub) ---
+    # --- SSH KEYS (Local -> GitHub) ---
+    # --- SSH KEYS (Local -> GitHub) ---
+    print_header "🔑 LLAVES GIT LOCALES"
+    # Call shared function from remote_dev.sh
+    # Assuming remote_dev.sh is sourced in manager.sh BEFORE local_studio.sh
+    # (It is: utils -> tunnels -> remote_sys -> remote_web -> remote_dev -> config ...)
+    
+    # We pass the default local key path. The function handles checking rsa/ed25519 variations.
+    ensure_git_ssh_access "$HOME/.ssh/id_ed25519" "local-setup"
+    
+    # ... (Header and Pre-checks same) ...
+    
+    # --- PHASE 2: STACK SELECTION ---
+    echo -e "${BOLD}PASO 2: SELECCIÓN DE STACK (LENGUAJES)${NC}"
+    echo -e "¿Qué tecnologías vas a instalar hoy?"
+    echo -e "${GREEN} 1)${NC} Node.js (con NVM)"
+    echo -e "${GREEN} 2)${NC} PHP (con Composer)"
+    echo -e "${GREEN} 3)${NC} Python"
+    echo -e "${GREEN} 4)${NC} Todo lo anterior"
+    echo -e "${YELLOW} 0)${NC} Saltar"
+    read -r stack_ch
+    
+    case $stack_ch in
+        1) install_local_node ;;
+        2) install_local_php ;;
+        3) install_local_python ;;
+        4) 
+           install_local_node "--lts"
+           install_local_php "8.2"
+           install_local_python
+           ;;
     esac
+    
+    # --- PHASE 3: INFRASTRUCTURE ---
+    echo -e "\n${BOLD}PASO 3: INFRAESTRUCTURA DE DATOS${NC}"
+    echo -e "¿Cómo prefieres manejar tus Bases de Datos?"
+    echo -e "${GREEN} 1)${NC} 🐳 Docker / OrbStack (Contenedores) [Recomendado]"
+    echo -e "${GREEN} 2)${NC} 🗄️  Nativo (Instalar MySQL/Postgres en Mac)"
+    echo -e "${YELLOW} 0)${NC} Saltar"
+    read -r infra_ch
+    
+    case $infra_ch in
+        1) install_docker_engine ;;
+        2) install_native_db ;;
+    esac
+    
+    # --- PHASE 4: THE COCKPIT (IDE) ---
+    echo -e "\n${BOLD}PASO 4: HERRAMIENTAS DE DESARROLLO${NC}"
+    echo -e "¿Configuramos tu editor de código?"
+    echo -e "${GREEN} 1)${NC} Sí, instalar VS Code / Cursor + Extensiones"
+    echo -e "${YELLOW} 0)${NC} No, ya tengo todo"
+    read -r ide_ch
+    
+    if [[ "$ide_ch" == "1" ]]; then
+        install_ide_tools
+    fi
     
     print_separator
     print_success "¡Entorno configurado exitosamente!"
@@ -422,18 +457,29 @@ local_domain_manager() {
             if grep -q "$dom" /etc/hosts; then
                 print_error "El dominio ya existe."
             else
-                echo "127.0.0.1 $dom" | sudo tee -a /etc/hosts >/dev/null
-                print_success "$dom mapeado a 127.0.0.1"
-                # Flush DNS on mac
-                [[ "$(get_local_os)" == "mac" ]] && sudo killall -HUP mDNSResponder
+                if can_write_hosts="/etc/hosts"; [[ -w "/etc/hosts" ]] || has_sudo; then
+                    echo "127.0.0.1 $dom" | run_priv tee -a /etc/hosts >/dev/null
+                    print_success "$dom mapeado a 127.0.0.1"
+                    # Flush DNS on mac
+                    [[ "$(get_local_os)" == "mac" ]] && run_priv killall -HUP mDNSResponder
+                else
+                    print_warning "Sin permisos para editar /etc/hosts."
+                    print_info "Agrega esta línea manualmente:"
+                    echo -e "${BOLD}127.0.0.1 $dom${NC}"
+                fi
             fi
             ;;
         2)
             echo "Dominio a eliminar:"
             read -r dom
             # Remove line containing domain (careful!)
-            sudo sed -i.bak "/$dom/d" /etc/hosts
-            print_success "$dom eliminado"
+            if can_write_hosts="/etc/hosts"; [[ -w "/etc/hosts" ]] || has_sudo; then
+                run_priv sed -i.bak "/$dom/d" /etc/hosts
+                print_success "$dom eliminado"
+            else
+                 print_warning "Sin permisos para editar /etc/hosts."
+                 print_info "Borra manualmente la línea que contenga: $dom"
+            fi
             ;;
     esac
 }
@@ -572,8 +618,89 @@ local_log_watcher() {
 }
 
 #-------------------------------------------------------------------------------
-# BOOTSTRAPPER
+# LOCAL LAUNCHPAD (NATIVE & DOCKER)
 #-------------------------------------------------------------------------------
+
+launch_native_server() {
+    print_header "⚡ MODO NATIVO (Auto-Detect)"
+    print_info "Detectando tipo de proyecto en: $(pwd)"
+    
+    local cmd=""
+    local frame=""
+    
+    if [[ -f "artisan" ]]; then
+        frame="Laravel"
+        cmd="php artisan serve"
+    elif [[ -f "manage.py" ]]; then
+        frame="Django"
+        cmd="python3 manage.py runserver"
+    elif [[ -f "package.json" ]]; then
+        # Check scripts
+        if grep -q "\"dev\":" "package.json"; then
+            frame="Node.js (NPM)"
+            cmd="npm run dev"
+        elif grep -q "\"start\":" "package.json"; then
+            frame="Node.js (NPM)"
+            cmd="npm start"
+        else
+            print_warning "package.json detectado pero sin scripts 'dev' o 'start' conocidos."
+        fi
+    elif [[ -f "index.html" ]]; then
+        frame="Static HTML"
+        cmd="python3 -m http.server"
+    fi
+    
+    if [[ -n "$cmd" ]]; then
+        print_success "Proyecto detectado: $frame"
+        print_info "Ejecutando: $cmd"
+        print_separator
+        eval "$cmd"
+    else
+        print_error "No se pudo detectar un tipo de proyecto conocido (Laravel, Django, Node, HTML)."
+        print_info "Asegúrate de ejecutar esto en la raíz de tu proyecto."
+    fi
+}
+
+local_deploy_menu() {
+    print_header "🚀 DESPLIEGUE LOCAL (LAUNCHPAD)"
+    print_info "Directorio actual: $(pwd)"
+    echo -e "Elige cómo quieres correr tu proyecto actual:\n"
+    
+    echo -e "${GREEN} 1)${NC} 🐳 MODO DOCKER (Contenedores)"
+    echo -e "      Genera Dockerfile/Compose y levanta todo aislado."
+    echo -e "${GREEN} 2)${NC} ⚡ MODO NATIVO (Directo)"
+    echo -e "      Usa tus herramientas locales (php artisan, npm run dev...)"
+    echo -e "${GREEN} 3)${NC} 📦 CLONAR (Descargar desde Git)"
+    echo -e "      Baja un repo nuevo y prepáralo."
+    echo -e "${RED} 0)${NC} Volver"
+    
+    echo -e -n "\nOpción: "
+    read -r op
+    
+    case $op in
+        1) local_dockerizer ;;
+        2) launch_native_server ;;
+        3) 
+           echo "URL del Repositorio:"
+           read -r repo
+           if git clone "$repo"; then
+               # Extract dir name from repo url
+               # git@github.com:user/repo.git -> repo
+               local dirname=$(basename "$repo" .git)
+               print_success "Clonado exitoso en: $dirname"
+               print_info "Entrando a la carpeta..."
+               cd "$dirname" || return
+               
+               # Recursion! Now we are inside and launch the menu again
+               local_deploy_menu
+           else
+               print_error "Fallo al clonar."
+           fi
+           ;;
+        0) return ;;
+        *) print_error "Opción no válida" ;;
+    esac
+}
 
 bootstrap_project() {
     print_header "🚀 BOOTSTRAPPER"
