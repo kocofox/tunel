@@ -34,6 +34,7 @@ source "${SCRIPT_DIR}/lib/config.sh"
 source "${SCRIPT_DIR}/lib/local_audit.sh"
 source "${SCRIPT_DIR}/lib/local_installers.sh"
 source "${SCRIPT_DIR}/lib/local_studio.sh"
+source "${SCRIPT_DIR}/lib/remote_architect.sh"
 
 #===============================================================================
 # MENÚ PRINCIPAL
@@ -61,6 +62,7 @@ show_menu() {
     echo -e "${GREEN} 5)${NC} 🛠️  Herramientas Sistema             ${GREEN} 10)${NC} 🚀 Despliegue (VPS ➡️ Git)"
     echo -e "                                        ${GREEN} 11)${NC} ⬆️  Subir Archivo"
     echo -e "                                        ${GREEN} 12)${NC} ⬇️  Descargar Archivo"
+    echo -e "${YELLOW} 0)${NC} 🏗️  VPS Architect (Mini-Panel) [NEW]"
     echo ""
     
     # Sección 2: Local Studio
@@ -70,11 +72,50 @@ show_menu() {
     echo -e "${GREEN} 14)${NC} 🏗️  Configurar Workspace (Setup)     ${GREEN} 18)${NC} 🌐 Gestor de Dominios"
     echo -e "${GREEN} 15)${NC} 🚀 Despliegue Local (Launchpad)      ${GREEN} 19)${NC} 🔓 Liberar Puertos ocupados"
     echo -e "${GREEN} 16)${NC} 📥 Instaladores (Node/PHP)          ${GREEN} 20)${NC} 🕵️  Visor de Logs"
-    echo -e "                                        ${GREEN} 17)${NC} 🎛️  Control Servicios Local"
     
     echo -e "${BLUE}────────────────────────────────────────────────────────────────────────${NC}"
-    echo -e "${RED}  0)${NC} 🚪 Salir"
+    echo -e "${RED}  q)${NC} 🚪 Salir"
     echo ""
+}
+
+vps_architect_menu() {
+    print_header "🏗️  VPS ARCHITECT (MINI-PANEL)"
+    echo -e "${BOLD}${WHITE}  0) 🚀 VPS INIT WIZARD (Start Here)${NC} -> Configura todo de cero\n"
+    
+    echo -e "${CYAN}--- Módulos Individuales ---${NC}"
+    echo -e "${GREEN} 1)${NC} 🧱 Stack Manager (Nginx, Apache, PHP, Node, DB)"
+    echo -e "${GREEN} 2)${NC} 🌐 Domain Manager (VHosts, SSL, Wildcards)"
+    echo -e "${GREEN} 3)${NC} 🛡️  Security Manager (Firewall, SSH Port, User)"
+    echo -e "${GREEN} 4)${NC} ✉️  Mail Gateway (Postfix)"
+    echo -e "${GREEN} 5)${NC} 🗄️  Database Manager (Create DB/User)"
+    echo -e "q) Volver"
+    
+    read -r arch_op
+    case $arch_op in
+        0) vps_bootstrap_wizard ;;
+        1) 
+           echo -e "1) Nginx 2) Apache 3) PHP 4) Node 5) MySQL 6) Postgres 7) Repos"
+           read -r s_op
+           case $s_op in
+               1) install_nginx_atomic ;;
+               2) install_apache_atomic ;;
+               3) 
+                  echo "Ver: 8.3/8.2/7.4?"
+                  read -r v
+                  install_php_atomic "$v" "fpm" 
+                  ;;
+               4) install_nvm_atomic ;;
+               5) install_mysql_atomic ;;
+               6) install_postgres_atomic ;;
+               7) install_repo_sources ;;
+           esac
+           ;;
+        2) domain_wizard ;;
+        3) security_architect ;;
+        4) mail_gateway ;;
+        5) database_wizard ;;
+        q) return ;;
+    esac
 }
 
 #===============================================================================
@@ -227,15 +268,16 @@ main() {
             17) local_service_grid ;;
             18) local_domain_manager ;;
             19) local_port_exterminator ;;
-            20) local_log_watcher ;;
-            0)
-                echo ""
-                print_success "¡Hasta luego! 👋"
-                exit 0
+            20) local_log_viewer ;;
+            
+            0) vps_architect_menu ;;
+            
+            q) 
+                close_ssh_connection
+                echo -e "${GREEN}¡Hasta luego! 🦊${NC}"
+                exit 0 
                 ;;
-            *)
-                print_error "Opción inválida."
-                ;;
+            *) print_error "Opción no válida." ;;
         esac
         
         echo ""
