@@ -35,6 +35,7 @@ source "${SCRIPT_DIR}/lib/local_audit.sh"
 source "${SCRIPT_DIR}/lib/local_installers.sh"
 source "${SCRIPT_DIR}/lib/local_studio.sh"
 source "${SCRIPT_DIR}/lib/remote_architect.sh"
+source "${SCRIPT_DIR}/lib/remote_sites.sh"
 
 #===============================================================================
 # MENÚ PRINCIPAL
@@ -56,7 +57,7 @@ show_menu() {
     echo -e "${BOLD}${CYAN}🚀 COMANDANTE VPS                       🛠️  CONEXIÓN & HERRAMIENTAS${NC}"
     echo -e "${BLUE}──────────────────                      ──────────────────${NC}"
     echo -e "${GREEN} 1)${NC} 🔬 Auditoría Completa               ${GREEN} 6)${NC} 🔗 Conexión Rápida SSH"
-    echo -e "${GREEN} 2)${NC} 🌐 Gestor Servidor Web              ${GREEN} 7)${NC} 🔒 Gestor de Túneles (BD Remota)"
+    echo -e "${GREEN} 2)${NC} 🌐 Gestor Web & Sitios (Unified)    ${GREEN} 7)${NC} 🔒 Gestor de Túneles (BD Remota)"
     echo -e "${GREEN} 3)${NC} 🛡️  Auditoría Seguridad              ${GREEN} 8)${NC} 🔑 Acceso SSH (Tu PC ➡️ VPS)"
     echo -e "${GREEN} 4)${NC} 💾 Gestor Base Datos                ${GREEN} 9)${NC} ⚙️  Configuración (.env)"
     echo -e "${GREEN} 5)${NC} 🛠️  Herramientas Sistema             ${GREEN} 10)${NC} 🚀 Despliegue (VPS ➡️ Git)"
@@ -94,7 +95,7 @@ vps_architect_menu() {
     case $arch_op in
         0) vps_bootstrap_wizard ;;
         1) 
-           echo -e "1) Nginx 2) Apache 3) PHP 4) Node 5) MySQL 6) Postgres 7) Repos"
+           echo -e "1) Nginx 2) Apache 3) PHP 4) Node 5) MySQL 6) Postgres 7) Repos 8) Git 9) Composer"
            read -r s_op
            case $s_op in
                1) install_nginx_atomic ;;
@@ -108,6 +109,8 @@ vps_architect_menu() {
                5) install_mysql_atomic ;;
                6) install_postgres_atomic ;;
                7) install_repo_sources ;;
+               8) install_git_atomic ;;
+               9) install_composer_atomic ;;
            esac
            ;;
         2) domain_wizard ;;
@@ -198,7 +201,7 @@ main() {
         
         case $choice in
             1) full_stack_audit ;;
-            2) web_server_menu ;;
+            2) unified_web_menu ;;
             3) security_audit ;;
             4) 
                # Submenú Database

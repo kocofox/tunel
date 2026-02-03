@@ -34,6 +34,31 @@ install_repo_sources() {
     fi
 }
 
+# --- TOOLS ---
+install_git_atomic() {
+    local ssh_cmd=$(build_ssh_cmd)
+    if $ssh_cmd "${VPS_USER}@${VPS_IP}" "command -v git >/dev/null"; then
+        print_info "Git ya instalado."
+    else
+        print_info "Instalando Git..."
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo apt-get install -y git"
+        print_success "Git instalado."
+    fi
+}
+
+install_composer_atomic() {
+    local ssh_cmd=$(build_ssh_cmd)
+    if $ssh_cmd "${VPS_USER}@${VPS_IP}" "command -v composer >/dev/null"; then
+        print_info "Composer ya instalado."
+    else
+        print_info "Instalando Composer (Global)..."
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "curl -sS https://getcomposer.org/installer -o /tmp/composer-setup.php"
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo php /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer"
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "rm /tmp/composer-setup.php"
+        print_success "Composer instalado."
+    fi
+}
+
 # --- WEB SERVERS ---
 install_nginx_atomic() {
     local ssh_cmd=$(build_ssh_cmd)
@@ -141,10 +166,24 @@ create_sudo_user() {
     # Check existence
     if $ssh_cmd "${VPS_USER}@${VPS_IP}" "id -u $new_user >/dev/null 2>&1"; then
         print_warning "El usuario $new_user ya existe."
+        echo -e "¿Quieres re-configurar sus permisos (Sudo/Keys)? (s/n)"
+        read -r do_reconfig
+        if [[ ! "$do_reconfig" =~ ^[Ss]$ ]]; then return; fi
+        # Fall through to configuration logic...
     else
         print_info "Creando usuario..."
         $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo adduser --gecos '' $new_user"
         $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo usermod -aG sudo $new_user"
+    fi
+        
+        # Configure Passwordless Sudo (Essential for Automation)
+        echo -e "¿Habilitar 'sudo sin contraseña' para este usuario? (Necesario para que este script funcione sin pedir clave a cada rato) (s/n)"
+        read -r do_nopass
+        if [[ "$do_nopass" =~ ^[Ss]$ ]]; then
+             $ssh_cmd "${VPS_USER}@${VPS_IP}" "echo '$new_user ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/$new_user"
+             $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo chmod 0440 /etc/sudoers.d/$new_user"
+             print_success "Sudo sin contraseña habilitado."
+        fi
         
         echo -e "¿Copiar tu llave SSH actual al nuevo usuario? (Recomendado) (s/n)"
         read -r cp_key
@@ -173,7 +212,6 @@ create_sudo_user() {
                  print_warning "Recuerda actualizar tu .env manualmente si quieres usar este usuario."
              fi
         fi
-    fi
 }
 
 configure_firewall_atomic() {
@@ -216,6 +254,10 @@ vps_bootstrap_wizard() {
     echo -e "\n¿Aplicar Firewall Base (SSH + Web)? (s/n)"
     read -r do_fw
     [[ "$do_fw" =~ ^[Ss]$ ]] && configure_firewall_atomic
+    
+    echo -e "\n¿Instalar Git? (Necesario para despliegues) (s/n)"
+    read -r do_git
+    [[ "$do_git" =~ ^[Ss]$ ]] && install_git_atomic
     
     # FASE 2: STACK
     echo -e "\n${BOLD}${CYAN}--- FASE 2: STACK DE SOFTWARE ---${NC}"

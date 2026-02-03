@@ -410,6 +410,21 @@ git_deploy_wizard() {
     print_header "🚀 GIT DEPLOYER EXPERT (Smart Mode)"
     local ssh_cmd=$(build_ssh_cmd)
     
+    # --- STEP 0: GIT PREREQUISITE CHECK ---
+    if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "command -v git >/dev/null"; then
+        print_error "⚠️  Git no está instalado en el VPS."
+        echo -e "${YELLOW}El despliegue requiere Git para clonar repositorios.${NC}"
+        echo -e "¿Deseas instalar Git ahora? (s/n)"
+        read -r install_git
+        if [[ "$install_git" =~ ^[Ss]$ ]]; then
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo apt-get update >/dev/null && sudo apt-get install -y git"
+            print_success "Git instalado correctamente."
+        else
+            print_error "No se puede continuar sin Git. Abortando despliegue."
+            return 1
+        fi
+    fi
+    
     # --- STEP 1: SMART TARGET DETECTION ---
     echo -e "${BOLD}¿Dónde vamos a desplegar?${NC}"
     
@@ -445,6 +460,23 @@ git_deploy_wizard() {
         if $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -d /var/www/html ]"; then
             detected_paths+=("/var/www/html")
             path_labels+=("Default Web Root (/var/www/html)")
+        fi
+        
+        # SCAN FOR CUSTOM DOMAINS (Created by Architect)
+        # We list directories in /var/www/ but exclude 'html' which is already added
+        local raw_sites=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "ls -1d /var/www/*/ 2>/dev/null")
+        if [[ -n "$raw_sites" ]]; then
+            while IFS= read -r site_path; do
+                # Trim trailing slash
+                site_path=${site_path%/}
+                local site_name=$(basename "$site_path")
+                
+                # Skip html (already added) and generic system folders if any
+                if [[ "$site_name" != "html" ]]; then
+                    detected_paths+=("$site_path")
+                    path_labels+=("Sitio: $site_name ($site_path)")
+                fi
+            done <<< "$raw_sites"
         fi
 
     
@@ -602,11 +634,14 @@ git_deploy_wizard() {
              echo "¿Borrar contenido y clonar? (s/n)"
              read -r wipe
              if [[ "$wipe" =~ ^[Ss]$ ]]; then
-                 $ssh_cmd "${VPS_USER}@${VPS_IP}" "rm -rf $target/* $target/.[!.]*"
+                 print_info "Limpiando directorio..."
+                 $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo rm -rf $target/* $target/.[!.]*"
                  if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "git clone $repo $target"; then
                      print_error "Git Clone falló tras limpiar."
                      return 1
                  fi
+                 # Fix ownership after clone
+                 $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo chown -R ${VPS_USER}:www-data $target"
              else
                  print_error "No se puede desplegar en un directorio no vacío."
                  return 1
@@ -651,12 +686,25 @@ git_deploy_wizard() {
         read -r run_composer
         
         if [[ "$run_composer" =~ ^[Ss]$ ]]; then
-            # Use specific PHP to run composer (Fixes strict version requirements)
-            local comp_bin=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "which composer")
-            if [[ -z "$comp_bin" ]]; then comp_bin="composer"; fi
+            # 1. Check if Composer exists
+            if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "command -v composer >/dev/null"; then
+                print_warning "Composer no está instalado."
+                echo -e "¿Instalar Composer globalmente ahora? (s/n)"
+                read -r inst_comp
+                if [[ "$inst_comp" =~ ^[Ss]$ ]]; then
+                     install_composer_atomic
+                else
+                     print_error "Se requiere Composer para continuar."
+                     return 1
+                fi
+            fi
             
-            # Run install
-            $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin $comp_bin install --no-dev --optimize-autoloader"
+            # 2. Run Install (Simplified)
+            # We use 'composer' directly which uses the default CLI PHP.
+            # If explicit PHP version is needed, it's safer to configure it via update-alternatives or similar,
+            # rather than forcing "php8.2 /usr/bin/composer" which fails if composer is a wrapper script.
+            print_info "Ejecutando Composer Install..."
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && composer install --no-dev --optimize-autoloader"
         fi
     fi
 
@@ -699,9 +747,28 @@ git_deploy_wizard() {
         echo -e "¿Ejecutar 'npm install' y 'npm run build'? (s/n)"
         read -r run_npm
         if [[ "$run_npm" =~ ^[Ss]$ ]]; then
-            # Ensure binaries are executable (Fixes 'permission denied' on vite)
-            $ssh_cmd "${VPS_USER}@${VPS_IP}" "chmod -R +x $target/node_modules/.bin 2>/dev/null || true"
-            $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && npm install && npm run build"
+            # 1. Prepare Environment (Load NVM if exists)
+            # NVM isn't loaded in non-interactive shells by default, so we force-load it.
+            local load_nvm="export NVM_DIR=\"\$HOME/.nvm\" && [ -s \"\$NVM_DIR/nvm.sh\" ] && \. \"\$NVM_DIR/nvm.sh\""
+            
+            # 2. Check NPM Availability
+            if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "$load_nvm && command -v npm >/dev/null"; then
+                 print_warning "NPM no encontrado."
+                 echo -e "¿Instalar NVM + Node LTS ahora? (s/n)"
+                 read -r inst_node
+                 if [[ "$inst_node" =~ ^[Ss]$ ]]; then
+                      install_nvm_atomic
+                 else
+                      print_error "Se requiere Node/NPM para continuar."
+                      # Non-fatal return, maybe they want to skip build
+                 fi
+            fi
+            
+            # 3. Execute Build (With NVM Loaded)
+            print_info "Ejecutando NPM Install & Build..."
+            # We chain the load_nvm command before the actual npm commands
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "$load_nvm && chmod -R +x $target/node_modules/.bin 2>/dev/null || true"
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "$load_nvm && cd $target && npm install && npm run build"
         fi
     fi
     
@@ -819,6 +886,11 @@ manage_git_keys() {
     echo -e "Esto permite que el VPS (${VPS_IP}) clone tus repositorios.\n"
     
     local ssh_cmd=$(build_ssh_cmd)
+    
+    # 0. ENSURE KNOWN HOSTS (Critical for first connection)
+    print_info "Actualizando known_hosts (evita error de verificación)..."
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "ssh-keyscan -H gitlab.com >> ~/.ssh/known_hosts 2>/dev/null"
     
     # 1. Check Connectivity From VPS
     print_info "Probando acceso actual desde el VPS..."

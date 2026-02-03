@@ -656,8 +656,44 @@ launch_native_server() {
         print_separator
         eval "$cmd"
     else
-        print_error "No se pudo detectar un tipo de proyecto conocido (Laravel, Django, Node, HTML)."
-        print_info "Asegúrate de ejecutar esto en la raíz de tu proyecto."
+        echo -e "\n${RED}✖ No se detectó un proyecto local activo aquí.${NC}"
+        echo -e "Directorio: $(pwd)\n"
+        echo -e "¿Qué deseas hacer?"
+        echo -e "${GREEN} 1)${NC} Clonar un Repositorio (Git Clone)"
+        echo -e "${GREEN} 2)${NC} Crear Nuevo Proyecto (Bootstrapper)"
+        echo -e "${YELLOW} 0)${NC} Volver"
+        
+        read -r fallback
+        case $fallback in
+            1) 
+               # Call Clone Logic via recursive menu or direct code
+               # To reuse, we can just call the menu again, or jump to Option 3 logic.
+               # Paradoxically, passing "3" to the menu function input is tricky without refactor.
+               # Let's just recursively call the main menu so user can select 3.
+               # BETTER: Just call the clone logic block? No, it's inside a case.
+               # SIMPLEST: Call local_deploy_menu and tell user to select 3? No, bad UX.
+               # Let's extract clone logic or just tell user to use Option 3?
+               # User expects MAGIC.
+               
+               echo "URL del Repositorio:"
+               read -r repo
+               local default_name=$(basename "$repo" .git)
+               echo "Ruta destino / Nombre carpeta (Enter para '$default_name'):"
+               read -r target_dir
+               [[ -z "$target_dir" ]] && target_dir="$default_name"
+               
+               if git clone "$repo" "$target_dir"; then
+                   print_success "Clonado exitoso en: $target_dir"
+                   print_info "Entrando a la carpeta..."
+                   cd "$target_dir" || return
+                   local_deploy_menu
+               else
+                   print_error "Fallo al clonar."
+               fi
+               ;;
+            2) bootstrap_project ;;
+            *) return ;;
+        esac
     fi
 }
 
@@ -672,6 +708,7 @@ local_deploy_menu() {
     echo -e "      Usa tus herramientas locales (php artisan, npm run dev...)"
     echo -e "${GREEN} 3)${NC} 📦 CLONAR (Descargar desde Git)"
     echo -e "      Baja un repo nuevo y prepáralo."
+    echo -e "${YELLOW} 4)${NC} 🛠️  SETUP (Laravel: .env, key, migrate, link)"
     echo -e "${RED} 0)${NC} Volver"
     
     echo -e -n "\nOpción: "
@@ -683,23 +720,284 @@ local_deploy_menu() {
         3) 
            echo "URL del Repositorio:"
            read -r repo
-           if git clone "$repo"; then
-               # Extract dir name from repo url
-               # git@github.com:user/repo.git -> repo
-               local dirname=$(basename "$repo" .git)
-               print_success "Clonado exitoso en: $dirname"
-               print_info "Entrando a la carpeta..."
-               cd "$dirname" || return
-               
-               # Recursion! Now we are inside and launch the menu again
-               local_deploy_menu
+           local default_name=$(basename "$repo" .git)
+           
+           echo "Busca en el directorio actual o ingresa una ruta absoluta."
+           echo -e "¿Dónde quieres clonar este repositorio?"
+           echo -e "${GREEN} 1)${NC} En la carpeta actual ($(pwd)/$default_name)"
+           echo -e "${GREEN} 2)${NC} Navegar y seleccionar carpeta (Visual)"
+           echo -e "${GREEN} 3)${NC} Ingresar ruta manualmente"
+           
+           read -r dir_op
+           
+           target_dir=""
+           
+           case $dir_op in
+               1) target_dir="$default_name" ;;
+               2) 
+                   local start_node="$HOME/Sites"
+                   if [[ ! -d "$start_node" ]]; then start_node="$HOME"; fi
+                   if directory_browser "$start_node"; then
+                        print_info "Carpeta base: $BROWSER_RESULT"
+                        echo "Nombre final de la carpeta (Enter para '$default_name'):"
+                        read -r subname
+                        [[ -z "$subname" ]] && subname="$default_name"
+                        target_dir="$BROWSER_RESULT/$subname"
+                   else
+                        return # Cancelled
+                   fi
+                   ;;
+               3)
+                   echo "Ingresa la ruta absoluta o relativa:"
+                   read -r manual_path
+                   target_dir="$manual_path"
+                   ;;
+               *) target_dir="$default_name" ;;
+           esac
+           
+           # --- SMART CLONE / UPDATE LOGIC ---
+           local clone_success=false
+           local is_update=false
+           
+           if [[ -d "$target_dir" ]]; then
+               # Directory exists. Check if it's a git repo.
+               if [[ -d "$target_dir/.git" ]]; then
+                   echo -e "\n${YELLOW}⚠️  El directorio '$target_dir' ya existe y es un repositorio Git.${NC}"
+                   echo -e "¿Deseas entrar y actualizar (${BOLD}git pull${NC})? (s/n)"
+                   read -r update_op
+                   
+                   if [[ "$update_op" =~ ^[Ss]$ ]]; then
+                       print_info "Actualizando repositorio..."
+                       cd "$target_dir" || return
+                       
+                       if git pull; then
+                           print_success "Repositorio actualizado."
+                           clone_success=true
+                           is_update=true
+                       else
+                           print_error "Fallo al ejecutar git pull."
+                       fi
+                   else
+                        print_warning "Operación cancelada."
+                        return
+                   fi
+               else
+                   print_error "El directorio '$target_dir' ya existe y NO es un repositorio Git."
+                   print_info "Por favor elige otro nombre o borra la carpeta."
+                   return
+               fi
            else
-               print_error "Fallo al clonar."
+               # Directory does not exist. Standard Clone.
+               if git clone "$repo" "$target_dir"; then
+                   print_success "Clonado exitoso en: $target_dir"
+                   cd "$target_dir" || return
+                   clone_success=true
+               else
+                   print_error "Fallo al clonar."
+               fi
+           fi
+           
+           if [[ "$clone_success" == "true" ]]; then
+               print_info "Entrando a la carpeta..."
+               # We are already inside target_dir (cd executed above)
+               
+               if [[ -f "artisan" ]]; then
+                   echo -e "\n${BOLD}⚡ ¡Proyecto Laravel detectado!${NC}"
+                   
+                   if [[ "$is_update" == "true" ]]; then
+                        # UPDATE FLOW
+                        echo -e "¿Deseas ejecutar ${GREEN}UPDATE${NC} (composer, migraciones) y ${GREEN}LANZAR${NC}? (s/n)"
+                        read -r go_mode
+                        if [[ "$go_mode" =~ ^[Ss]$ ]]; then
+                            # Update logic mini-routine
+                            composer install
+                            php artisan migrate
+                            launch_native_server
+                            local_deploy_menu
+                            return
+                        fi
+                   else
+                        # FRESH INSTALL FLOW
+                        echo -e "¿Deseas ejecutar el ${GREEN}SETUP COMPLETO${NC} (dependencias, .env, db) y ${GREEN}LANZAR${NC}? (s/n)"
+                        read -r go_mode
+                        if [[ "$go_mode" =~ ^[Ss]$ ]]; then
+                             laravel_local_setup
+                             launch_native_server
+                             local_deploy_menu
+                             return
+                        fi
+                   fi
+               elif [[ -f "package.json" ]]; then
+                   echo -e "\n${BOLD}⚡ ¡Proyecto Node detectado!${NC}"
+                   echo -e "¿Ejecutar 'npm install' y 'npm run dev'? (s/n)"
+                   read -r go_node
+                   if [[ "$go_node" =~ ^[Ss]$ ]]; then
+                       npm install
+                       npm run dev
+                       local_deploy_menu
+                       return
+                   fi
+               fi
+               
+               # Recursion!
+               local_deploy_menu
            fi
            ;;
+        4) laravel_local_setup ;;
         0) return ;;
         *) print_error "Opción no válida" ;;
     esac
+}
+
+laravel_local_setup() {
+    print_header "🛠️  LARAVEL LOCAL SETUP"
+    echo -e "Este asistente te ayudará a configurar un proyecto recién clonado.\n"
+    
+    # 0. Prerequisites Check
+    local php_v=$(php -v | head -n 1 | cut -d " " -f 2)
+    print_info "PHP Version Detected: $php_v"
+    
+    if ! command -v php >/dev/null; then
+        print_error "PHP no está instalado o no está en el PATH."
+        return 1
+    fi
+    if ! command -v composer >/dev/null; then
+        print_error "Composer no está instalado o no está en el PATH."
+        return 1
+    fi
+    
+    # Check if this looks like Laravel (Fail fast)
+    if [[ ! -f "artisan" ]]; then
+        print_warning "No se encontró el archivo 'artisan'. Asegúrate de estar en la raíz del proyecto Laravel."
+        return 1
+    fi
+
+    # 1. .env & DB Wizard (CRITICAL: Do this BEFORE Composer Install to avoid Script Failures)
+    if [[ ! -f ".env" ]]; then
+        echo -e "¿Crear .env desde .env.example? (s/n)"
+        read -r op
+        if [[ "$op" =~ ^[Ss]$ ]]; then
+             if [[ -f ".env.example" ]]; then
+                 cp .env.example .env
+                 print_success ".env creado."
+                 
+                 # --- DB INTERACTIVE CONFIG ---
+                 echo -e "\n${BOLD}🗄️  CONFIGURACIÓN DE BASE DE DATOS${NC}"
+                 echo -e "¿Deseas configurar las credenciales de BD en el .env ahora? (s/n)"
+                 read -r db_conf
+                 if [[ "$db_conf" =~ ^[Ss]$ ]]; then
+                     echo "Selecciona el Motor de Base de Datos:"
+                     echo -e "${GREEN} 1)${NC} MySQL / MariaDB (Recomendado)"
+                     echo -e "${GREEN} 2)${NC} SQLite (Archivo Local)"
+                     echo -e "${GREEN} 3)${NC} PostgreSQL"
+                     echo -e "${GREEN} 4)${NC} SQL Server"
+                     
+                     read -r db_ch
+                     local db_conn="mysql"
+                     
+                     case $db_ch in
+                         1) db_conn="mysql" ;;
+                         2) db_conn="sqlite" ;;
+                         3) db_conn="pgsql" ;;
+                         4) db_conn="sqlsrv" ;;
+                         *) db_conn="mysql" ;;
+                     esac
+                     print_info "Seleccionado: $db_conn"
+                     
+                     echo "DB_HOST [127.0.0.1]:"
+                     read -r db_host
+                     [[ -z "$db_host" ]] && db_host="127.0.0.1"
+                     
+                     echo "DB_PORT [3306]:"
+                     read -r db_port
+                     [[ -z "$db_port" ]] && db_port="3306"
+                     
+                     echo "DB_DATABASE [laravel]:"
+                     read -r db_name
+                     [[ -z "$db_name" ]] && db_name="laravel"
+                     
+                     echo "DB_USERNAME [root]:"
+                     read -r db_user
+                     [[ -z "$db_user" ]] && db_user="root"
+                     
+                     echo "DB_PASSWORD [root]:"
+                     read -r db_pass
+                     # Password prompts shouldn't default to empty if variable is empty, but inputs are tricky.
+                     # Let's verify input. 
+                     [[ -z "$db_pass" ]] && db_pass="root" 
+                     
+                     # Magic SED to replace
+                     # We use | delimiter to avoid slash issues
+                     local os_sed=""
+                     if [[ "$(uname)" == "Darwin" ]]; then os_sed="-i ''"; else os_sed="-i"; fi
+                     
+                     # Note: This simple sed assumes standard .env format.
+                     sed $os_sed "s/^DB_CONNECTION=.*/DB_CONNECTION=$db_conn/" .env
+                     sed $os_sed "s/^DB_HOST=.*/DB_HOST=$db_host/" .env
+                     sed $os_sed "s/^DB_PORT=.*/DB_PORT=$db_port/" .env
+                     sed $os_sed "s/^DB_DATABASE=.*/DB_DATABASE=$db_name/" .env
+                     sed $os_sed "s/^DB_USERNAME=.*/DB_USERNAME=$db_user/" .env
+                     sed $os_sed "s/^DB_PASSWORD=.*/DB_PASSWORD=$db_pass/" .env
+                     
+                     print_success "Credenciales actualizadas en .env"
+                 fi
+                 
+                 # Generate random key now? No, wait for composer install because key:generate needs autoloader!
+                 # Chicken and Egg again. key:generate needs Application -> needs Composer Autoload.
+                 # So we configure .env DB first (so it doesn't crash on boot), THEN Composer, THEN Key Generate.
+                 
+             else
+                 print_error "No existe .env.example para copiar."
+             fi
+        fi
+    fi
+    
+    # 2. Composer Install
+    if [[ ! -d "vendor" ]]; then
+        echo -e "¿Ejecutar 'composer install'? (s/n)"
+        read -r op
+        [[ "$op" =~ ^[Ss]$ ]] && composer install
+    fi
+
+    # 3. Key Generate (NOW it is safe)
+    if grep -q "APP_KEY=" .env && grep -q "APP_KEY=$" .env 2>/dev/null; then
+         # Only if empty
+         echo -e "¿Generar Key (key:generate)? (s/n)"
+         read -r k
+         [[ "$k" =~ ^[Ss]$ ]] && php artisan key:generate
+    fi
+    
+    # 4. Database Migrations
+    echo -e "¿Ejecutar migraciones (fresh)? (s/n)"
+    read -r op
+    [[ "$op" =~ ^[Ss]$ ]] && php artisan migrate:fresh
+    
+    # 4. Storage Link
+    echo -e "¿Ejecutar 'storage:link'? (s/n)"
+    read -r op
+    [[ "$op" =~ ^[Ss]$ ]] && php artisan storage:link
+    
+    # 5. Frontend Dependencies (NPM)
+    if [[ -f "package.json" ]]; then
+        echo -e "\n${BOLD}📦 FRONTEND (Node.js)${NC}"
+        echo -e "Detectado package.json. ¿Deseas instalar dependencias (npm install)? (s/n)"
+        read -r npm_op
+        if [[ "$npm_op" =~ ^[Ss]$ ]]; then
+             if command -v npm >/dev/null; then
+                 print_info "Ejecutando npm install..."
+                 npm install
+                 print_success "Dependencias de Node instaladas."
+                 
+                 echo -e "¿Deseas ejecutar 'npm run build' (Producción)? (s/n)"
+                 read -r build_op
+                 [[ "$build_op" =~ ^[Ss]$ ]] && npm run build
+             else
+                 print_error "NPM no encontrado. Saltando..."
+             fi
+        fi
+    fi
+    
+    print_success "Setup finalizado."
 }
 
 bootstrap_project() {

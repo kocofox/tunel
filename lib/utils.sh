@@ -203,3 +203,71 @@ ensure_write_perm() {
         fi
     fi
 }
+
+# Interactive Directory Browser
+directory_browser() {
+    local start_dir="${1:-$HOME}"
+    local current_dir="$start_dir"
+    
+    # Resolve absolute path if needed
+    if [[ ! -d "$current_dir" ]]; then
+        current_dir=$(pwd)
+    fi
+    
+    while true; do
+        clear
+        print_header "📂 EXPLORADOR: $current_dir"
+        
+        # Array for selection
+        local dirs=()
+        local i=1
+        
+        # Option to go up
+        echo -e "${YELLOW} 0)${NC} [..] SUBIR NIVEL"
+        
+        # Option to select current
+        echo -e "${GREEN} S)${NC} ✅ SELECCIONAR: ${BOLD}$current_dir${NC}"
+        echo ""
+        
+        # List directories using find (maxdepth 1)
+        # We need a robust loop here. 
+        # Using a temporary file or process substitution avoids subshell variable loss
+        
+        while IFS= read -r d; do
+            local dirname=$(basename "$d")
+            # Skip hidden dirs optionally? For now show all except . and ..
+            if [[ "$dirname" != "." && "$dirname" != ".." ]]; then
+                dirs+=("$d")
+                echo -e " ${CYAN}$i)${NC} 📁 $dirname"
+                ((i++))
+            fi
+        done < <(find "$current_dir" -maxdepth 1 -type d -not -path '*/.*' 2>/dev/null | sort)
+        
+        echo -e "${RED} C)${NC} Cancelar"
+        
+        echo -e -n "\n${BOLD}Navegar (número) o Seleccionar (S): ${NC}"
+        read -r op
+        
+        case $op in
+            0) 
+               current_dir=$(dirname "$current_dir") 
+               ;;
+            [Ss]*) 
+               BROWSER_RESULT="$current_dir"
+               return 0 
+               ;;
+            [Cc]*) 
+               return 1 
+               ;;
+            *)
+               if [[ "$op" =~ ^[0-9]+$ ]] && [ "$op" -le "${#dirs[@]}" ] && [ "$op" -gt 0 ]; then
+                   current_dir="${dirs[$((op-1))]}"
+               else
+                   # Invalid input, just wait
+                   echo "Opción inválida..."
+                   sleep 1
+               fi
+               ;;
+        esac
+    done
+}
