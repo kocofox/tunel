@@ -763,15 +763,20 @@ local_deploy_menu() {
                # Directory exists. Check if it's a git repo.
                if [[ -d "$target_dir/.git" ]]; then
                    echo -e "\n${YELLOW}⚠️  El directorio '$target_dir' ya existe y es un repositorio Git.${NC}"
-                   echo -e "¿Deseas entrar y actualizar (${BOLD}git pull${NC})? (s/n)"
+                   
+                   # Branch selection for existing repo
+                   git_branch_selector "$target_dir"
+                   local selected_branch="$SELECTED_BRANCH"
+                   
+                   echo -e "\n¿Deseas actualizar (${BOLD}git pull${NC}) en branch ${CYAN}$selected_branch${NC}? (s/n)"
                    read -r update_op
                    
                    if [[ "$update_op" =~ ^[Ss]$ ]]; then
                        print_info "Actualizando repositorio..."
                        cd "$target_dir" || return
-                       
-                       if git pull; then
-                           print_success "Repositorio actualizado."
+                       echo -e "\n${CYAN}Actualizando código...${NC}"
+                        if git pull origin "$selected_branch" 2>&1 | grep -E 'file changed|Fast-forward|Already up to date|Updating'; then
+                           print_success "✓ Repositorio actualizado"
                            clone_success=true
                            is_update=true
                        else
@@ -786,16 +791,19 @@ local_deploy_menu() {
                    print_info "Por favor elige otro nombre o borra la carpeta."
                    return
                fi
-           else
-               # Directory does not exist. Standard Clone.
-               if git clone "$repo" "$target_dir"; then
-                   print_success "Clonado exitoso en: $target_dir"
-                   cd "$target_dir" || return
-                   clone_success=true
-               else
-                   print_error "Fallo al clonar."
-               fi
-           fi
+            else
+                # Directory does not exist. Clone with progress.
+                if git_clone_with_progress "$repo" "$target_dir"; then
+                    cd "$target_dir" || return
+                    clone_success=true
+                    
+                    # Branch selection for new clone
+                    echo ""
+                    git_branch_selector "$target_dir"
+                else
+                    print_error "Fallo al clonar."
+                fi
+            fi
            
            if [[ "$clone_success" == "true" ]]; then
                print_info "Entrando a la carpeta..."

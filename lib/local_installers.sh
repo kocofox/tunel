@@ -61,24 +61,32 @@ install_local_node() {
     if [ ! -d "$HOME/.nvm" ]; then
         print_info "Instalando NVM..."
         curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.5/install.sh | bash
-        
-        # Load NVM for this session immediately
-        export NVM_DIR="$HOME/.nvm"
-        [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-        
-        # Add to shell config if needed
-        local rc_file=""
-        [[ "$SHELL" == *"zsh"* ]] && rc_file="$HOME/.zshrc"
-        [[ "$SHELL" == *"bash"* ]] && rc_file="$HOME/.bash_profile"
-        if [[ -n "$rc_file" ]] && ! grep -q "NVM_DIR" "$rc_file"; then
-             echo 'export NVM_DIR="$HOME/.nvm"' >> "$rc_file"
-             echo '[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"' >> "$rc_file"
-             print_success "NVM agregado a $rc_file"
+    fi
+    
+    # Load NVM for this session immediately
+    export NVM_DIR="$HOME/.nvm"
+    [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+    
+    # ALWAYS ensure it's in the shell config (Zsh/Bash)
+    # Oh My Zsh installation usually replaces .zshrc, so we must check this even if NVM is already installed.
+    local rc_file=""
+    [[ "$SHELL" == *"zsh"* ]] && rc_file="$HOME/.zshrc"
+    [[ "$SHELL" == *"bash"* ]] && rc_file="$HOME/.bash_profile"
+    
+    if [[ -n "$rc_file" ]]; then
+        if ! grep -q "NVM_DIR" "$rc_file"; then
+             print_info "Agregando configuración de NVM a $rc_file..."
+             {
+                 echo ""
+                 echo '# NVM Configuration'
+                 echo 'export NVM_DIR="$HOME/.nvm"'
+                 echo '[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"'
+                 echo '[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"'
+             } >> "$rc_file"
+             print_success "Configuración inyectada en $rc_file"
+        else
+             print_info "Configuración de NVM ya detectada en $rc_file."
         fi
-    else
-        # Load NVM if just present but not loaded
-        export NVM_DIR="$HOME/.nvm"
-        [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
     fi
     
     # Check if NVM loaded

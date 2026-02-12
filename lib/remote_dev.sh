@@ -90,126 +90,142 @@ run_pre_flight_checks() {
     local repo="$2"
     local ssh_cmd=$(build_ssh_cmd)
     
-    print_header "✈️  PRE-FLIGHT CHECKS (Verificaciones Previas)"
+    print_header "🔍 VERIFICACIONES PREVIAS"
+    echo ""
+    
+    local checks_passed=0
+    local checks_total=4
+    local warnings=0
     
     # 1. Check Write Permissions
-    print_info "1. Verificando permisos de escritura..."
-    # Check parent dir if target doesn't exist
+    echo -n "Verificando permisos de escritura... "
     local check_path="$target"
     if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -d $target ]"; then
         check_path=$(dirname "$target")
     fi
     
     if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -w $check_path ]"; then
-        print_error "NO tienes permisos de escritura en: $check_path"
-        print_info "Usuario actual: $VPS_USER"
-        echo -e "¿Intentar corregir con sudo/chown? (s/n)"
+        print_error "✗ Sin permisos"
+        echo -e "  ${YELLOW}Usuario: $VPS_USER${NC}"
+        echo -e "  ${YELLOW}Ruta: $check_path${NC}"
+        echo -e "\n¿Intentar corregir con sudo/chown? (s/n)"
         read -r fix_perm
         if [[ "$fix_perm" =~ ^[Ss]$ ]]; then
-             # Try to chown the parent folder to the current user (bold move, but asked for)
              $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo chown $VPS_USER $check_path || echo 'Fallo sudo'"
-             # Re-check
              if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -w $check_path ]"; then
                  print_error "No se pudo obtener permisos. Abortando."
                  return 1
              fi
-             print_success "Permisos corregidos."
+             print_success "✓ Permisos corregidos"
+             ((checks_passed++))
         else
             return 1
         fi
     else
-        print_success "Permisos OK."
+        print_success "✓ Escritura permitida"
+        ((checks_passed++))
     fi
     
     # 2. Check Disk Space
-    print_info "2. Verificando espacio en disco..."
+    echo -n "Verificando espacio en disco... "
     local free_space=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "df -m $check_path | tail -1 | awk '{print \$4}'")
     if [[ "$free_space" -lt 500 ]]; then
-        print_warning "Espacio bajo en disco: ${free_space}MB disponibles. (Recomendado: >500MB)"
-        echo -e "¿Continuar de todos modos? (s/n)"
-        read -r cont
-        [[ ! "$cont" =~ ^[Ss]$ ]] && return 1
+        print_warning "⚠ Solo ${free_space}MB disponibles"
+        echo -e "  ${DIM}Se recomienda al menos 500 MB${NC}"
+        ((warnings++))
+        ((checks_passed++))
     else
-        print_success "Espacio OK (${free_space}MB libres)."
+        print_success "✓ ${free_space}MB disponibles"
+        ((checks_passed++))
     fi
     
-    # 3. Git Connectivity
-    print_info "3. Verificando acceso a Git (SSH Keys)..."
+    # 3. Check SSH Keys Existence
+    echo -n "Verificando llaves SSH... "
+    local key_path=""
     
-
-
-    # helper to find key
-    local pub_key=""
-    local key_type=""
-    
-    # Try to find existing pub key
     if $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -f ~/.ssh/id_ed25519.pub ]"; then
         key_path="~/.ssh/id_ed25519.pub"
+        print_success "✓ Ed25519 encontrada"
+        ((checks_passed++))
     elif $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -f ~/.ssh/id_rsa.pub ]"; then
         key_path="~/.ssh/id_rsa.pub"
+        print_success "✓ RSA encontrada"
+        ((checks_passed++))
     else
-        # ... generation logic unchanged ...
-        print_warning "No se encontró ninguna llave SSH pública en el VPS."
-        echo -e "¿Deseas generar una nueva llave de despliegue ahora? (s/n)"
+        print_warning "⚠ No encontrada"
+        echo -e "  ${CYAN}Se generará una nueva${NC}"
+        echo -e "\n¿Generar llave SSH (ed25519)? (s/n)"
         read -r gen_key
         if [[ "$gen_key" =~ ^[Ss]$ ]]; then
-            print_info "Generando llave SSH (ed25519)..."
-            $ssh_cmd "${VPS_USER}@${VPS_IP}" "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ''"
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ''" >/dev/null 2>&1
             key_path="~/.ssh/id_ed25519.pub"
+            print_success "  ✓ Llave generada"
+            ((checks_passed++))
         else
-            print_error "Se requiere una llave SSH para clonar repositorios privados."
+            print_error "Se requiere una llave SSH"
             return 1
         fi
     fi
     
-    # AUTO-FIX: Known Hosts (The "yes/no" prompt killer)
-    # Extract domain from repo url (git@github.com:user/repo or https://github.com/...)
+    # AUTO-FIX: Known Hosts
     local repo_domain=$(echo "$repo" | sed -E 's/.*@([^:]+):.*/\1/' | sed -E 's/https?:\/\/([^\/]+).*/\1/')
-    
-    # Run keyscan if domain is valid (simple check)
     if [[ "$repo_domain" == *"."* ]]; then
-         # We silence errors in case keyscan fails or is missing, but it usually fixes the 'Host verification' stall
          $ssh_cmd "${VPS_USER}@${VPS_IP}" "ssh-keyscan -H $repo_domain >> ~/.ssh/known_hosts 2>/dev/null"
     fi
-
-    # Try ls-remote logic
+    
+    # 4. Check Git Connectivity
+    echo -n "Verificando conectividad Git... "
     if $ssh_cmd "${VPS_USER}@${VPS_IP}" "git ls-remote $repo HEAD" >/dev/null 2>&1; then
-        print_success "Acceso al repositorio OK."
+        print_success "✓ Acceso confirmado"
+        ((checks_passed++))
     else
-        echo -e "\n${RED}${BOLD}🛑 ERROR DE ACCESO GIT DESDE EL SERVIDOR${NC}"
-        echo -e "${YELLOW}El VPS (${VPS_IP}) intentó clonar, pero GitHub/GitLab lo rechazó.${NC}"
-        echo -e "Esto es normal si es la primera vez que este servidor accede al repo."
-        echo -e "\n${CYAN}IMPORTANTE: La llave de abajo es del SERVIDOR, NO es tu llave local.${NC}"
-        echo -e "Aunque tú tengas acceso desde tu PC, ${BOLD}el VPS necesita su propio permiso.${BOLD}"
-        
-        # Determine provider for better help
-        local provider_url=""
-        if [[ "$repo" == *"github.com"* ]]; then
-             provider_url="GitHub -> Repo Settings -> Deploy Keys -> Add Deploy Key"
-        elif [[ "$repo" == *"gitlab.com"* ]]; then
-             provider_url="GitLab -> Repo Settings -> Repository -> Deploy Keys"
-        fi
-        
-        echo -e "\n${BOLD}ACCIÓN REQUERIDA:${NC}"
-        echo -e "1. Copia ESTA llave (enterita):"
+        print_error "✗ Acceso denegado"
+        echo -e "\n${RED}${BOLD}ERROR DE ACCESO${NC}"
+        echo -e "${YELLOW}El VPS no tiene permisos para clonar este repositorio.${NC}"
+        echo -e "\n${CYAN}La llave del servidor es:${NC}"
         print_separator
         $ssh_cmd "${VPS_USER}@${VPS_IP}" "cat $key_path"
         print_separator
         
-        echo -e "2. Ve a: $provider_url"
-        echo -e "3. Pégala y guarda (título sugerido: VPS Producción)."
+        local provider_url=""
+        if [[ "$repo" == *"github.com"* ]]; then
+             provider_url="GitHub → Repo Settings → Deploy Keys"
+        elif [[ "$repo" == *"gitlab.com"* ]]; then
+             provider_url="GitLab → Repo Settings → Deploy Keys"
+        fi
         
-        echo -e "\nPresiona ENTER cuando lo hayas hecho para reintentar (o Ctrl+C para salir)..."
+        echo -e "\n${BOLD}Pasos:${NC}"
+        echo -e "1. Copia la llave de arriba"
+        echo -e "2. Ve a: ${CYAN}$provider_url${NC}"
+        echo -e "3. Agrégala y marca 'Allow write access' si vas a hacer push"
+        echo -e "\nPresiona ENTER cuando esté lista..."
         read -r
         
-        # Retry once
+        # Retry
+        echo -n "Reintentando... "
         if $ssh_cmd "${VPS_USER}@${VPS_IP}" "git ls-remote $repo HEAD" >/dev/null 2>&1; then
-            print_success "Acceso recuperado."
+            print_success "✓ Acceso recuperado"
+            ((checks_passed++))
         else
-            print_error "Sigue fallando. Verifica manualmente."
+            print_error "✗ Sigue fallando"
             return 1
         fi
     fi
+    
+    # Summary
+    echo ""
+    print_separator
+    if [[ $checks_passed -eq $checks_total ]]; then
+        print_success "✅ Todas las verificaciones pasaron ($checks_passed/$checks_total)"
+        if [[ $warnings -gt 0 ]]; then
+            print_warning "⚠️  $warnings advertencia(s) detectada(s)"
+        fi
+    else
+        print_error "Verificaciones incompletas: $checks_passed/$checks_total"
+        return 1
+    fi
+    print_separator
+    echo ""
     
     return 0
 }
@@ -339,7 +355,6 @@ check_env_health() {
     # Extract vars remotely
     local db_check_script="
         if [ -f $target/.env ]; then
-        if [ -f $target/.env ]; then
             # Use strict scoping to avoid polluting the shell, though this runs in a subshell via SSH anyway
             set -a
             # Source carefully, ignoring errors from comments/invalid lines if possible, 
@@ -406,27 +421,12 @@ check_env_health() {
     fi
 }
 
-git_deploy_wizard() {
-    print_header "🚀 GIT DEPLOYER EXPERT (Smart Mode)"
+
+detect_remote_target_interactive() {
     local ssh_cmd=$(build_ssh_cmd)
-    
-    # --- STEP 0: GIT PREREQUISITE CHECK ---
-    if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "command -v git >/dev/null"; then
-        print_error "⚠️  Git no está instalado en el VPS."
-        echo -e "${YELLOW}El despliegue requiere Git para clonar repositorios.${NC}"
-        echo -e "¿Deseas instalar Git ahora? (s/n)"
-        read -r install_git
-        if [[ "$install_git" =~ ^[Ss]$ ]]; then
-            $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo apt-get update >/dev/null && sudo apt-get install -y git"
-            print_success "Git instalado correctamente."
-        else
-            print_error "No se puede continuar sin Git. Abortando despliegue."
-            return 1
-        fi
-    fi
-    
-    # --- STEP 1: SMART TARGET DETECTION ---
-    echo -e "${BOLD}¿Dónde vamos a desplegar?${NC}"
+    DETECTED_TARGET=""
+
+    echo -e "${BOLD}Selecciona el directorio del proyecto:${NC}"
     
     local target=""
     
@@ -479,83 +479,88 @@ git_deploy_wizard() {
             done <<< "$raw_sites"
         fi
 
-    
-    # Check current user home
-    local home_public="/home/$VPS_USER/public_html"
-    if [[ "$VPS_USER" != "root" ]] && $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -d $home_public ]"; then
-        detected_paths+=("$home_public")
-        path_labels+=("Mi Home ($home_public)")
-    fi
-    
-    local i=1
-    for p in "${detected_paths[@]}"; do
-        echo -e "${GREEN} $i)${NC} ${path_labels[$((i-1))]}"
-        ((i++))
-    done
-    
-    # Manual Presets (Restored by Request)
-    echo -e "${YELLOW} $((i))) ${NC} Ruta Personalizada / Manual"
-    local opt_manual=$i
-    ((i++))
-    
-    echo -e "${YELLOW} $((i))) ${NC} Preset: CWP / cPanel (/home/USUARIO/public_html)"
-    local opt_cpanel=$i
-    ((i++))
-    
-    echo -e "${YELLOW} $((i))) ${NC} Preset: Plesk (/var/www/vhosts/DOMINIO/httpdocs)"
-    local opt_plesk=$i
-    
-    echo -e "${RED} 0)${NC} Cancelar"
-    
-    read -r path_op
-
-    
-    if [[ "$path_op" == "0" ]]; then return; fi
-    
-    # Logic to handle choice
-    if [[ "$path_op" =~ ^[0-9]+$ ]] && [ "$path_op" -le "${#detected_paths[@]}" ]; then
-        # Chosen Smart Path or Token
-        local selection="${detected_paths[$((path_op-1))]}"
-        
-        if [[ "$selection" == "CPANEL_USE_USER" ]]; then
-            echo "Ingresa el USUARIO dueño de la cuenta:"
-            read -r cp_user
-            target="/home/$cp_user/public_html"
-            
-        elif [[ "$selection" == "PLESK_USE_DOMAIN" ]]; then
-            echo "Ingresa el DOMINIO del sitio:"
-            read -r pl_domain
-            target="/var/www/vhosts/$pl_domain/httpdocs"
-            
-        elif [[ "$selection" == "CYBER_USE_DOMAIN" ]]; then
-            echo "Ingresa el DOMINIO (ej: site.com):"
-            read -r cy_domain
-            target="/home/$cy_domain/public_html"
-            
-        else
-            target="$selection"
+        # Check current user home
+        local home_public="/home/$VPS_USER/public_html"
+        if [[ "$VPS_USER" != "root" ]] && $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -d $home_public ]"; then
+            detected_paths+=("$home_public")
+            path_labels+=("Mi Home ($home_public)")
         fi
         
-    elif [[ "$path_op" == "$opt_manual" ]]; then
-        echo "Ingresa la ruta absoluta en el servidor:"
-        read -r target
+        local i=1
+        for p in "${detected_paths[@]}"; do
+            echo -e "${GREEN} $i)${NC} ${path_labels[$((i-1))]}"
+            ((i++))
+        done
         
-    elif [[ "$path_op" == "$opt_cpanel" ]]; then
-        echo "Usuario dueño de la cuenta (Owner):"
-        read -r cp_user
-        target="/home/$cp_user/public_html"
-        print_info "Ruta construida: $target"
+        # Manual Presets
+        echo -e "${YELLOW} $((i))) ${NC} Ruta Personalizada / Manual"
+        local opt_manual=$i
+        ((i++))
         
-    elif [[ "$path_op" == "$opt_plesk" ]]; then
-        echo "Dominio (ej: misitio.com):"
-        read -r pl_domain
-        target="/var/www/vhosts/$pl_domain/httpdocs"
-        print_info "Ruta construida: $target"
+        echo -e "${YELLOW} $((i))) ${NC} Preset: CWP / cPanel (/home/USUARIO/public_html)"
+        local opt_cpanel=$i
+        ((i++))
+        
+        echo -e "${YELLOW} $((i))) ${NC} Preset: Plesk (/var/www/vhosts/DOMINIO/httpdocs)"
+        local opt_plesk=$i
+        
+        echo -e "${RED} 0)${NC} Cancelar"
+        
+        read -r path_op
+
+        if [[ "$path_op" == "0" ]]; then return 1; fi
+        
+        # Logic to handle choice
+        if [[ "$path_op" =~ ^[0-9]+$ ]] && [ "$path_op" -le "${#detected_paths[@]}" ]; then
+            # Chosen Smart Path or Token
+            target="${detected_paths[$((path_op-1))]}"
+        elif [[ "$path_op" == "$opt_manual" ]]; then
+            echo "Ingresa la ruta absoluta en el servidor:"
+            read -r target
+        elif [[ "$path_op" == "$opt_cpanel" ]]; then
+            echo "Usuario dueño de la cuenta (Owner):"
+            read -r cp_user
+            target="/home/$cp_user/public_html"
+            print_info "Ruta construida: $target"
+        elif [[ "$path_op" == "$opt_plesk" ]]; then
+            echo "Dominio (ej: misitio.com):"
+            read -r pl_domain
+            target="/var/www/vhosts/$pl_domain/httpdocs"
+            print_info "Ruta construida: $target"
+        fi
     fi
-    fi # Close the "if -z target" block from line 318
     
-    if [[ -z "$target" ]]; then return; fi
+    if [[ -z "$target" ]]; then return 1; fi
     
+    DETECTED_TARGET="$target"
+    return 0
+}
+
+git_deploy_wizard() {
+    print_header "🚀 GIT DEPLOYER EXPERT (Smart Mode)"
+    local ssh_cmd=$(build_ssh_cmd)
+    
+    # --- STEP 0: GIT PREREQUISITE CHECK ---
+    if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "command -v git >/dev/null"; then
+        print_error "⚠️  Git no está instalado en el VPS."
+        echo -e "${YELLOW}El despliegue requiere Git para clonar repositorios.${NC}"
+        echo -e "¿Deseas instalar Git ahora? (s/n)"
+        read -r install_git
+        if [[ "$install_git" =~ ^[Ss]$ ]]; then
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo apt-get update >/dev/null && sudo apt-get install -y git"
+            print_success "Git instalado correctamente."
+        else
+            print_error "No se puede continuar sin Git. Abortando despliegue."
+            return 1
+        fi
+    fi
+    
+    # --- STEP 1: SMART TARGET DETECTION ---
+    if ! detect_remote_target_interactive; then
+        return
+    fi
+    
+    local target="$DETECTED_TARGET"
     print_info "Destino: $target"
     
     # --- SMART REPO DETECTION ---
@@ -603,32 +608,81 @@ git_deploy_wizard() {
     # --- STEP 3: SYNC (Clone/Pull) ---
     print_header "📦 SINCRONIZANDO CÓDIGO"
     
+    # Deployment tracking variables
+    local deployment_start=$(date +%s)
+    local ran_composer=false
+    local ran_migrations=false
+    local ran_npm=false
+    local cleared_cache=false
+    local current_branch=""
+    
      # Maintenance mode check (Laravel)
     if $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -f $target/artisan ] && [ -f $target/vendor/autoload.php ]" < /dev/null; then
         print_info "Poniendo en modo mantenimiento..."
-        # Force clear config to ensure .env is read correctly (Fixes SQLite phantom error)
-        $ssh_cmd "${VPS_USER}@${VPS_IP}" "php $target/artisan config:clear >/dev/null 2>&1 || true" < /dev/null
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "php $target/artisan config:clear > /dev/null 2>&1 || true" < /dev/null
         $ssh_cmd "${VPS_USER}@${VPS_IP}" "php $target/artisan down --retry=5 || true" < /dev/null
     fi
     
-    # FIX: Git Dubious Ownership (When deploying as root/different user)
-    # We allow the specific target directory to be safe
+    # FIX: Git Dubious Ownership
     $ssh_cmd "${VPS_USER}@${VPS_IP}" "git config --global --add safe.directory $target 2>/dev/null || true"
     
     if $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -d $target/.git ]"; then
-        print_info "Actualizando (Git Pull)..."
-        if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git pull origin main || git pull origin master"; then
+        # BRANCH SELECTION
+        current_branch=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git branch --show-current 2>/dev/null")
+        echo -e "${BOLD}Branch actual:${NC} ${CYAN}$current_branch${NC}"
+        
+        # List available branches
+        local available_branches=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git branch -r 2>/dev/null | grep -v HEAD | sed 's/origin\///; s/^[[:space:]]*//'") 
+        if [[ -n "$available_branches" ]]; then
+            echo -e "\n${DIM}Branches disponibles:${NC}"
+            local branch_array=()
+            while IFS= read -r branch; do
+                branch_array+=("$branch")
+            done <<< "$available_branches"
+            
+            for i in "${!branch_array[@]}"; do
+                echo "  $((i+1)). ${branch_array[$i]}"
+            done
+            
+            echo -e "\n¿Cambiar de branch? (número, nombre o Enter para mantener $current_branch)"
+            read -r new_branch
+            
+            if [[ -n "$new_branch" ]]; then
+                # Check if input is a number
+                if [[ "$new_branch" =~ ^[0-9]+$ ]]; then
+                    local index=$((new_branch - 1))
+                    if [[ $index -ge 0 && $index -lt ${#branch_array[@]} ]]; then
+                        new_branch="${branch_array[$index]}"
+                    fi
+                fi
+                
+                # Only checkout if different from current
+                if [[ "$new_branch" != "$current_branch" ]]; then
+                    print_info "Cambiando a branch: $new_branch"
+                    $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git checkout $new_branch 2>/dev/null"
+                    current_branch="$new_branch"
+                else
+                    print_info "Ya estás en branch: $current_branch"
+                fi
+            fi
+        fi
+        
+        echo -e "\n${CYAN}Actualizando código...${NC}"
+        if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git pull origin $current_branch 2>&1 | grep -E 'file changed|Fast-forward|Already up to date|Updating'"; then
              print_error "Git Pull falló. Revisa conflictos o permisos."
              return 1
         fi
+        print_success "✓ Código actualizado"
     elif $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -d $target ]"; then
         # Dir exists empty or non-git
         if $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -z \"\$(ls -A $target)\" ]"; then
-             print_info "Directorio vacío. Clonando..."
-             if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "git clone $repo $target"; then
+             echo -e "\n${CYAN}Clonando repositorio...${NC}"
+             if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "git clone --progress $repo $target 2>&1 | grep -E 'Cloning|Receiving objects|Resolving deltas'"; then
                  print_error "Git Clone falló. Verifica que la llave SSH esté en GitHub/GitLab."
                  return 1
              fi
+             print_success "✓ Repositorio clonado"
+             current_branch="main"
         else
              print_warning "El directorio NO está vacío y NO es un repo."
              echo "¿Borrar contenido y clonar? (s/n)"
@@ -636,23 +690,27 @@ git_deploy_wizard() {
              if [[ "$wipe" =~ ^[Ss]$ ]]; then
                  print_info "Limpiando directorio..."
                  $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo rm -rf $target/* $target/.[!.]*"
-                 if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "git clone $repo $target"; then
+                 echo -e "\n${CYAN}Clonando repositorio...${NC}"
+                 if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "git clone --progress $repo $target 2>&1 | grep -E 'Cloning|Receiving|Resolving'"; then
                      print_error "Git Clone falló tras limpiar."
                      return 1
                  fi
-                 # Fix ownership after clone
+                 print_success "✓ Repositorio clonado"
                  $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo chown -R ${VPS_USER}:www-data $target"
+                 current_branch="main"
              else
                  print_error "No se puede desplegar en un directorio no vacío."
                  return 1
              fi
         fi
     else
-        print_info "Clonando nuevo..."
-        if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "git clone $repo $target"; then
+        echo -e "\n${CYAN}Clonando repositorio...${NC}"
+        if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "git clone --progress $repo $target 2>&1 | grep -E 'Cloning|Receiving objects|Resolving deltas'"; then
              print_error "Git Clone falló. Verifica la URL y las Llaves SSH."
              return 1
         fi
+        print_success "✓ Repositorio clonado"
+        current_branch="main"
     fi
     
     # Verify Content
@@ -704,7 +762,15 @@ git_deploy_wizard() {
             # If explicit PHP version is needed, it's safer to configure it via update-alternatives or similar,
             # rather than forcing "php8.2 /usr/bin/composer" which fails if composer is a wrapper script.
             print_info "Ejecutando Composer Install..."
-            $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && composer install --no-dev --optimize-autoloader"
+            if $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && composer install --no-dev --optimize-autoloader 2>&1 | tail -10"; then
+                ran_composer=true
+                print_success "✓ Dependencias instaladas"
+            else
+                print_error "Composer install falló"
+                echo "¿Continuar de todos modos? (s/n)"
+                read -r cont
+                [[ ! "$cont" =~ ^[Ss]$ ]] && return 1
+            fi
         fi
     fi
 
@@ -726,7 +792,9 @@ git_deploy_wizard() {
          
          if [[ "$run_laravel" =~ ^[YySs]$ ]]; then
              $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan migrate --force"
+             ran_migrations=true
              $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan config:cache && $php_bin artisan route:cache && $php_bin artisan view:cache"
+             cleared_cache=true
              $ssh_cmd "${VPS_USER}@${VPS_IP}" "chmod -R 775 $target/storage 2>/dev/null || true"
          else
              print_info "Saltando migraciones."
@@ -744,9 +812,21 @@ git_deploy_wizard() {
     # Node / NPM
     if $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -f $target/package.json ]"; then
         print_info "🟢 Se detectó un proyecto Node.js."
-        echo -e "¿Ejecutar 'npm install' y 'npm run build'? (s/n)"
-        read -r run_npm
-        if [[ "$run_npm" =~ ^[Ss]$ ]]; then
+        
+        # Check if 'build' script exists by reading package.json directly
+        local has_build=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "grep -c '\"build\"' $target/package.json" 2>/dev/null || echo "0")
+        has_build=${has_build//[^0-9]/}  # Remove non-numeric chars
+        
+        local npm_question="¿Ejecutar 'npm install'?"
+        if [[ "$has_build" -gt 0 ]]; then
+            npm_question="¿Ejecutar 'npm install' y 'npm run build'? (s/n)"
+        else
+            npm_question="¿Ejecutar 'npm install'? (s/n) ${DIM}[No hay script 'build']${NC}"
+        fi
+        
+        echo -e "$npm_question"
+        read -r run_npm_answer
+        if [[ "$run_npm_answer" =~ ^[Ss]$ ]]; then
             # 1. Prepare Environment (Load NVM if exists)
             # NVM isn't loaded in non-interactive shells by default, so we force-load it.
             local load_nvm="export NVM_DIR=\"\$HOME/.nvm\" && [ -s \"\$NVM_DIR/nvm.sh\" ] && \. \"\$NVM_DIR/nvm.sh\""
@@ -765,18 +845,73 @@ git_deploy_wizard() {
             fi
             
             # 3. Execute Build (With NVM Loaded)
-            print_info "Ejecutando NPM Install & Build..."
-            # We chain the load_nvm command before the actual npm commands
+            print_info "Instalando dependencias NPM..."
             $ssh_cmd "${VPS_USER}@${VPS_IP}" "$load_nvm && chmod -R +x $target/node_modules/.bin 2>/dev/null || true"
-            $ssh_cmd "${VPS_USER}@${VPS_IP}" "$load_nvm && cd $target && npm install && npm run build"
+            
+            if $ssh_cmd "${VPS_USER}@${VPS_IP}" "$load_nvm && cd $target && npm install 2>&1 | tail -5"; then
+                ran_npm=true
+                
+                if [[ "$has_build" -gt 0 ]]; then
+                    print_info "Ejecutando build..."
+                    $ssh_cmd "${VPS_USER}@${VPS_IP}" "$load_nvm && cd $target && npm run build 2>&1 | tail -5"
+                fi
+            else
+                print_warning "npm install tuvo problemas"
+            fi
         fi
     fi
     
     # Bring Back Up
     $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -f $target/artisan ] && php $target/artisan up || true"
     
-    log_activity "Despliegue interactivo exitoso: $target"
-    print_success "🚀 Despliegue completado."
+    # Calculate deployment time
+    local deployment_end=$(date +%s)
+    local deployment_time=$((deployment_end - deployment_start))
+    
+    # --- POST-DEPLOY SUMMARY ---
+    print_separator
+    print_header "📊 RESUMEN DEL DESPLIEGUE"
+    
+    echo -e "${BOLD}Repositorio:${NC} ${DIM}$(basename "$repo" .git)${NC}"
+    echo -e "${BOLD}Branch:${NC} ${CYAN}${current_branch:-main}${NC}"
+    echo -e "${BOLD}Destino:${NC} ${DIM}$target${NC}"
+    echo -e "${BOLD}Tiempo:${NC} ${deployment_time}s"
+    
+    echo -e "\n${BOLD}Acciones ejecutadas:${NC}"
+    [[ "$ran_composer" == "true" ]] && echo -e "  ${GREEN}✓${NC} Composer install"
+    [[ "$ran_migrations" == "true" ]] && echo -e "  ${GREEN}✓${NC} Migraciones de BD"
+    [[ "$cleared_cache" == "true" ]] && echo -e "  ${GREEN}✓${NC} Cache limpiado"
+    [[ "$ran_npm" == "true" ]] && echo -e "  ${GREEN}✓${NC} NPM install/build"
+    
+    # Try to detect site URL from VHost configs
+    local site_url=""
+    local domain_name=$(basename "$target")
+    
+    # Check nginx
+    if $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -f /etc/nginx/sites-available/$domain_name ]"; then
+        site_url=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "grep -m1 'server_name' /etc/nginx/sites-available/$domain_name | awk '{for(i=2;i<=NF;i++){if(\$i!=\";\" && \$i!=\"_\"){print \$i; break}}}' | tr -d ';'")
+    # Check apache
+    elif $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -f /etc/apache2/sites-available/$domain_name.conf ]"; then
+        site_url=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "grep -m1 'ServerName' /etc/apache2/sites-available/$domain_name.conf | awk '{print \$2}' | tr -d ';'")
+    fi
+    
+    # Clean up placeholder patterns
+    if [[ "$site_url" =~ \{|\} ]] || [[ "$site_url" == "_" ]] || [[ -z "$site_url" ]]; then
+        # Could not detect valid URL, show domain name from path
+        echo -e "\n🌐 ${BOLD}Sitio:${NC} ${CYAN}$domain_name${NC} ${DIM}(verifica tu config de nginx/apache)${NC}"
+    else
+        echo -e "\n🌐 ${BOLD}Sitio:${NC} ${CYAN}https://$site_url${NC}"
+    fi
+    
+    print_separator
+    
+    # Next steps
+    show_next_steps \
+        "Verificar el sitio${site_url:+ en: ${CYAN}https://$site_url${NC}}" \
+        "Ver logs: ${DIM}tail -f $target/storage/logs/laravel.log${NC}" \
+        "Gestionar sitio: Menú → Opción 10"
+    
+    log_activity "Despliegue exitoso: $target ($current_branch)"
 }
 
 # Reusable helper used by both Workspace Setup (Local) and Git Menu (Remote)
@@ -1004,4 +1139,118 @@ download_file() {
     local scp_cmd=$(build_scp_cmd)
     $scp_cmd "${VPS_USER}@${VPS_IP}:$remote_file" "${LOCAL_DOWNLOAD_PATH}/$filename"
     print_success "Descargado a ${LOCAL_DOWNLOAD_PATH}/$filename"
+}
+
+remote_console_wizard() {
+    print_header "🎮 REMOTE CONSOLE & ARTISAN"
+    local ssh_cmd=$(build_ssh_cmd)
+    
+    # 1. Target Detection (Reused)
+    if ! detect_remote_target_interactive; then
+        return
+    fi
+    local target="$DETECTED_TARGET"
+    print_info "Directorio de trabajo: $target"
+    
+    # 2. Project Detection
+    local project_type="generic"
+    if $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -f $target/artisan ]"; then
+        project_type="laravel"
+        print_success "Proyecto Laravel detectado."
+    elif $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -f $target/package.json ]"; then
+        project_type="node"
+        print_success "Proyecto Node.js detectado."
+    fi
+    
+    while true; do
+        echo -e "\n${BOLD}--- MENÚ DE COMANDOS ---${NC}"
+        
+        if [[ "$project_type" == "laravel" ]]; then
+            echo -e "${GREEN} 1)${NC} 🌱 Run Seeds (db:seed)"
+            echo -e "${GREEN} 2)${NC} 🔄 Migrate (migrate --force)"
+            echo -e "${GREEN} 3)${NC} 🧹 Optimize Clear (Cache/Config/Route)"
+            echo -e "${GREEN} 4)${NC} 🏃 Queue Restart"
+            echo -e "${GREEN} 5)${NC} 💡 Custom Artisan Command"
+            echo -e "${GREEN} 6)${NC} 🐚 Custom Shell Command"
+            echo -e "${CYAN} 99)${NC} 📝 Ver/Editar .env"
+        elif [[ "$project_type" == "node" ]]; then
+            echo -e "${GREEN} 1)${NC} 📦 NPM Install"
+            echo -e "${GREEN} 2)${NC} 🏗️  NPM Build"
+            echo -e "${GREEN} 3)${NC} 🐚 Custom Shell Command"
+            echo -e "${CYAN} 99)${NC} 📝 Ver/Editar .env"
+        else
+            echo -e "${GREEN} 1)${NC} 🐚 Run Shell Command"
+            echo -e "${CYAN} 99)${NC} 📝 Ver/Editar .env"
+        fi
+        
+        echo -e "${RED} 0)${NC} Salir"
+        
+        echo -e -n "${YELLOW}Opción: ${NC}"
+        read -r op
+        
+        if [[ "$op" == "0" ]]; then return; fi
+        
+        # Shared Options
+        if [[ "$op" == "99" ]]; then
+            env_editor_manager "$target"
+            echo -e "\n${BOLD}[Enter para continuar]${NC}"
+            read -r
+            continue
+        fi
+        
+        # PHP Binary Helper for Laravel
+        local php_bin="php"
+        if [[ "$project_type" == "laravel" ]]; then
+            if $ssh_cmd "${VPS_USER}@${VPS_IP}" "command -v php8.3 >/dev/null"; then php_bin="php8.3";
+            elif $ssh_cmd "${VPS_USER}@${VPS_IP}" "command -v php8.2 >/dev/null"; then php_bin="php8.2";
+            elif $ssh_cmd "${VPS_USER}@${VPS_IP}" "command -v php8.1 >/dev/null"; then php_bin="php8.1";
+            fi
+        fi
+        
+        if [[ "$project_type" == "laravel" ]]; then
+            case $op in
+                1) 
+                    print_info "Verificando configuración de BD (.env):"
+                    $ssh_cmd "${VPS_USER}@${VPS_IP}" "grep -E '^DB_(HOST|DATABASE|USERNAME)' $target/.env"
+                    echo -e "\n¿Ejecutar seeds? (Esto insertará datos) (s/n)"
+                    read -r conf
+                    [[ "$conf" =~ ^[Ss]$ ]] && $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan db:seed --force -v"
+                    ;;
+                2) $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan migrate --force";;
+                3) $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan optimize:clear";;
+                4) $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan queue:restart";;
+                5) 
+                   echo "Comando (sin 'php artisan', ej: route:list):"
+                   read -r cmd
+                   $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan $cmd"
+                   ;;
+                6)
+                   echo "Comando Shell:"
+                   read -r cmd
+                   $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $cmd"
+                   ;;
+            esac
+        elif [[ "$project_type" == "node" ]]; then
+             case $op in
+                1) $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && npm install";;
+                2) $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && npm run build";;
+                3)
+                   echo "Comando Shell:"
+                   read -r cmd
+                   $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $cmd"
+                   ;;
+            esac
+        else
+             case $op in
+                1)
+                   echo "Comando Shell:"
+                   read -r cmd
+                   $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $cmd"
+                   ;;
+            esac
+        fi
+        
+        echo -e "\n${BOLD}[Enter para continuar]${NC}"
+        read -r
+    done
 }

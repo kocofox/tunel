@@ -36,6 +36,7 @@ source "${SCRIPT_DIR}/lib/local_installers.sh"
 source "${SCRIPT_DIR}/lib/local_studio.sh"
 source "${SCRIPT_DIR}/lib/remote_architect.sh"
 source "${SCRIPT_DIR}/lib/remote_sites.sh"
+source "${SCRIPT_DIR}/lib/remote_domains.sh"
 
 #===============================================================================
 # MENÚ PRINCIPAL
@@ -44,38 +45,76 @@ source "${SCRIPT_DIR}/lib/remote_sites.sh"
 show_menu() {
     clear
     # Fox Header
-    echo -e "${YELLOW}    |\\__/|       ${BOLD}${WHITE}VPS COMMANDER & LOCAL STUDIO v2.2${NC}"
-    echo -e "${YELLOW}   /     \\       ${CYAN}─────────────────────────────────${NC}"
-    echo -e "${YELLOW}  /_.~ ~,_\\      ${MAGENTA}by kocofox${NC}"
-    echo -e "${YELLOW}     \\@/         ${WHITE}Linux • Mac • Windows${NC}"
-    echo -e "${NC}"
+    echo -e "${YELLOW}    |\\__/|       ${BOLD}${WHITE}TUNEL COMMANDER v3.0${NC}"
+    echo -e "${YELLOW}   /     \\       ${CYAN}──────────────────────────${NC}"
+    echo -e "${YELLOW}  /_.~ ~,_\\      ${MAGENTA}Entorno Full-Stack${NC}"
+    echo -e "${YELLOW}     \\@/         ${WHITE}Local ⟷ Remoto${NC}"
+    echo ""
     echo -e -n "${WHITE}Servidor: ${GREEN}${VPS_USER}@${VPS_IP}:${VPS_PORT}${NC}  "
     show_connection_status
     echo ""
     
-    # Columna 1: VPS Commander
-    echo -e "${BOLD}${CYAN}🚀 COMANDANTE VPS                       🛠️  CONEXIÓN & HERRAMIENTAS${NC}"
-    echo -e "${BLUE}──────────────────                      ──────────────────${NC}"
-    echo -e "${GREEN} 1)${NC} 🔬 Auditoría Completa               ${GREEN} 6)${NC} 🔗 Conexión Rápida SSH"
-    echo -e "${GREEN} 2)${NC} 🌐 Gestor Web & Sitios (Unified)    ${GREEN} 7)${NC} 🔒 Gestor de Túneles (BD Remota)"
-    echo -e "${GREEN} 3)${NC} 🛡️  Auditoría Seguridad              ${GREEN} 8)${NC} 🔑 Acceso SSH (Tu PC ➡️ VPS)"
-    echo -e "${GREEN} 4)${NC} 💾 Gestor Base Datos                ${GREEN} 9)${NC} ⚙️  Configuración (.env)"
-    echo -e "${GREEN} 5)${NC} 🛠️  Herramientas Sistema             ${GREEN} 10)${NC} 🚀 Despliegue (VPS ➡️ Git)"
-    echo -e "                                        ${GREEN} 11)${NC} ⬆️  Subir Archivo"
-    echo -e "                                        ${GREEN} 12)${NC} ⬇️  Descargar Archivo"
-    echo -e "${YELLOW} 0)${NC} 🏗️  VPS Architect (Mini-Panel) [NEW]"
+    # ============ SECCIÓN LOCAL ============
+    print_section_header "🖥️  ENTORNO LOCAL (Tu PC)"
+    echo ""
+    echo -e "${CYAN}  � PROYECTOS${NC}"
+    echo -e "   ${GREEN}1)${NC} 🚀 Launchpad (Ejecutar/Dockerizar Proyecto)"
+    echo -e "   ${GREEN}2)${NC} 📦 Clonar desde Git"
+    echo -e "   ${GREEN}3)${NC} 🏗️  Crear Nuevo Proyecto (Frameworks)"
+    echo ""
+    echo -e "${CYAN}  ⚙️  CONFIGURACIÓN LOCAL${NC}"
+    echo -e "   ${GREEN}4)${NC} 🩺 Doctor (Auditoría: Node, PHP, Docker...)"
+    echo -e "   ${GREEN}5)${NC} � Instaladores (Node, PHP, Python, DB)"
+    echo -e "   ${GREEN}6)${NC} 🌐 Dominios Locales (.test, .local)"
+    echo ""
+    echo -e "${CYAN}  🛠️  SERVICIOS & UTILIDADES${NC}"
+    echo -e "   ${GREEN}7)${NC} 🎛️  Grid de Servicios (MySQL, Nginx, Redis...)"
+    echo -e "   ${GREEN}8)${NC} � Liberar Puerto"
+    echo -e "   ${GREEN}9)${NC} �️  Ver Logs (Laravel, Nginx, NPM...)"
     echo ""
     
-    # Sección 2: Local Studio
-    echo -e "${BOLD}${CYAN}💻 ESTUDIO DE DESARROLLO LOCAL${NC}"
-    echo -e "${BLUE}──────────────────────────────────────${NC}"
-    echo -e "${GREEN} 13)${NC} 🩺 Doctor Local (Auditoría)         ${GREEN} 17)${NC} 🎛️  Grid de Servicios"
-    echo -e "${GREEN} 14)${NC} 🏗️  Configurar Workspace (Setup)     ${GREEN} 18)${NC} 🌐 Gestor de Dominios"
-    echo -e "${GREEN} 15)${NC} 🚀 Despliegue Local (Launchpad)      ${GREEN} 19)${NC} 🔓 Liberar Puertos ocupados"
-    echo -e "${GREEN} 16)${NC} 📥 Instaladores (Node/PHP)          ${GREEN} 20)${NC} 🕵️  Visor de Logs"
+    print_separator
     
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────${NC}"
-    echo -e "${RED}  q)${NC} 🚪 Salir"
+    # ============ SECCIÓN REMOTA ============
+    print_section_header "☁️  SERVIDOR REMOTO (VPS)"
+    echo ""
+    echo -e "${CYAN}  🌍 SITIOS & APLICACIONES${NC}"
+    echo -e "  ${GREEN}10)${NC} � Gestor de Sitios (.env, Artisan, PM2)"
+    echo -e "  ${GREEN}11)${NC} 🚀 Desplegar desde Git"
+    echo -e "  ${GREEN}12)${NC} 🎮 Consola Remota (Artisan/Seeds/Scripts)"
+    echo ""
+    echo -e "${CYAN}  🌐 SERVIDOR WEB${NC}"
+    echo -e "  ${GREEN}13)${NC} 🏗️  Dominios & VHosts ${YELLOW}[+Parking]${NC}"
+    echo -e "  ${GREEN}14)${NC} 🔒 Certificados SSL (Let's Encrypt)"
+    echo -e "  ${GREEN}15)${NC} 🌀 Nginx/Apache (Control & Logs)"
+    echo ""
+    echo -e "${CYAN}  💾 BASES DE DATOS${NC}"
+    echo -e "  ${GREEN}16)${NC} 🗄️  Crear/Eliminar DB"
+    echo -e "  ${GREEN}17)${NC} 💾 Backups (MySQL, Postgres)"
+    echo -e "  ${GREEN}18)${NC} 🚇 Túnel SSH (Conectar local ↔ remoto)"
+    echo ""
+    echo -e "${CYAN}  � SISTEMA & SEGURIDAD${NC}"
+    echo -e "  ${GREEN}19)${NC} 📊 Auditoría Completa (CPU, RAM, Disco)"
+    echo -e "  ${GREEN}20)${NC} 🛡️  Seguridad & Firewall"
+    echo -e "  ${GREEN}21)${NC} 🏗️  VPS Architect (Setup desde cero)"
+    echo ""
+    
+    print_separator
+    
+    # ============ SECCIÓN CONEXIÓN ============
+    print_section_header "🔗 CONEXIÓN & ARCHIVOS"
+    echo -e "  ${GREEN}22)${NC} � SSH Rápido (Terminal)"
+    echo -e "  ${GREEN}23)${NC} ⬆️  Subir Archivo (Local → VPS)"
+    echo -e "  ${GREEN}24)${NC} ⬇️  Descargar Archivo (VPS → Local)"
+    echo ""
+    
+    # ============ CONFIGURACIÓN ============
+    print_section_header "⚙️  CONFIGURACIÓN"
+    echo -e "  ${GREEN}25)${NC} � Configurar VPS (.env, IPs, SSH Keys)"
+    echo ""
+    
+    print_separator
+    echo -e "   ${RED}q)${NC} 🚪 Salir"
     echo ""
 }
 
@@ -196,85 +235,126 @@ main() {
     # Modo interactivo
     while true; do
         show_menu
-        echo -e -n "${YELLOW}Selecciona una opción [0-13]: ${NC}"
+        echo -e -n "${YELLOW}Selecciona una opción [1-25, q=salir]: ${NC}"
         read -r choice
         
         case $choice in
-            1) full_stack_audit ;;
-            2) unified_web_menu ;;
-            3) security_audit ;;
-            4) 
-               # Submenú Database
-               echo -e "\n${BOLD}${CYAN}💾 DATABASE MANAGER${NC}"
-               echo -e "${GREEN} 1)${NC} 🧙‍♂️ Wizard: Nueva Base de Datos"
-               echo -e "${GREEN} 2)${NC} 💾 Backup de Base de Datos"
-               read -r db_choice
-               case $db_choice in
-                   1) create_db_wizard ;;
-                   2) db_backup_menu ;;
-               esac
-               ;;
-            5) 
-               # Submenú System Tools
-               echo -e "\n${BOLD}${CYAN}🛠️  HERRAMIENTAS DE SISTEMA${NC}"
-               echo -e "${GREEN} 1)${NC} 🔥 Firewall Manager (Abrir Puertos)"
-               echo -e "${GREEN} 2)${NC} 👁️  Log Viewer (Tiempo Real)"
-               echo -e "${GREEN} 3)${NC} 🧹 System Updater & Cleaner"
-               echo -e "${GREEN} 4)${NC} 🩺 CWP Doctor (Fix MySQL/Panel)"
-               read -r sys_choice
-               case $sys_choice in
-                   1) firewall_manager ;;
-                   2) log_viewer ;;
-                   3) system_updater ;;
-                   4) cwp_doctor ;;
-                   *) print_error "Opción no válida" ;;
-               esac
-               ;;
+            # ═══════════════════════════════════════════
+            # ENTORNO LOCAL (1-9)
+            # ═══════════════════════════════════════════
             
-            6) quick_connect ;;
-            7) 
-               # Submenú integrado de túneles
-               echo -e "\n${BOLD}Selecciona acción de túnel:${NC}"
-               echo -e "${GREEN} 1)${NC} ⏳ Crear Túnel Temporal"
-               echo -e "${GREEN} 2)${NC} 🔄 Crear Túnel Persistente (Reco-conexión)"
-               echo -e "${GREEN} 3)${NC} 🔍 Verificar estado"
-               echo -e "${RED} 4)${NC} ❌ Cerrar TODOS los túneles"
-               echo -e -n "${YELLOW}Selecciona [1-4]: ${NC}"
-               read -r t_choice
-               case $t_choice in
-                   1) db_tunnel_menu ;;
-                   2) persistent_tunnel_menu ;;
-                   3) check_tunnel_status ;;
-                   4) close_tunnels ;;
-                   *) print_error "Opción no válida" ;;
-               esac
-               ;;
-            8) manage_vps_ssh_keys ;;
-            9) run_configuration ;;
-            10) 
-               # Submenú Git
-               echo -e "\n${BOLD}${CYAN}🚀 DESPLIEGUE Y GIT (VPS ➡️ Nube)${NC}"
-               echo -e "${GREEN} 1)${NC} 📦 Desplegar Proyecto (Clone/Pull)"
-               echo -e "${GREEN} 2)${NC} 🔑 Autorizar VPS en GitHub/GitLab (Deploy Keys)"
-               read -r git_choice
-               case $git_choice in
-                   1) git_deploy_wizard ;;
-                   2) manage_git_keys ;;
-               esac
-               ;;
-            11) upload_file ;;
-            12) download_file ;;
-            13) local_doctor ;;
-            14) environment_architect ;;
-            15) local_deploy_menu ;;
-            16) local_installers_menu ;;
-            17) local_service_grid ;;
-            18) local_domain_manager ;;
-            19) local_port_exterminator ;;
-            20) local_log_viewer ;;
+            # PROYECTOS (1-3)
+            1) local_deploy_menu ;;  # Launchpad
+            2) 
+                # Git Clone (extracted from local_deploy_menu)
+                echo -e "${BOLD}${CYAN}📦 CLONAR DESDE GIT${NC}\n"
+                echo "URL del Repositorio:"
+                read -r repo
+                local default_name=$(basename "$repo" .git)
+                echo "Carpeta destino (Enter para '$default_name'):"
+                read -r target_dir
+                target_dir="${target_dir:-$default_name}"
+                
+                if git clone "$repo" "$target_dir"; then
+                    print_success "Clonado exitosamente en: $target_dir"
+                    echo -e "\n¿Entrar a la carpeta y ejecutar Launchpad? (s/n)"
+                    read -r launch
+                    if [[ "$launch" =~ ^[Ss]$ ]]; then
+                        cd "$target_dir" || return
+                        local_deploy_menu
+                    fi
+                else
+                    print_error "Fallo al clonar."
+                fi
+                ;;
+            3) environment_architect ;;  # Crear Proyecto
             
-            0) vps_architect_menu ;;
+            # CONFIGURACIÓN LOCAL (4-6)
+            4) local_doctor ;;
+            5) local_installers_menu ;;
+            6) local_domain_manager ;;
             
+            # SERVICIOS & UTILIDADES (7-9)
+            7) local_service_grid ;;
+            8) local_port_exterminator ;;
+            9) local_log_watcher ;;
+            
+            # ═══════════════════════════════════════════
+            # SERVIDOR REMOTO (10-21)
+            # ═══════════════════════════════════════════
+            
+            # SITIOS & APLICACIONES (10-12)
+            10) site_manager_menu ;;
+            11) git_deploy_wizard ;;
+            12) remote_console_wizard ;;
+            
+            # SERVIDOR WEB (13-15) - NUEVO MÓDULO
+            13) domain_vhost_manager ;;  # ✨ Incluye Domain Parking
+            14) ssl_manager ;;
+            15) webserver_control_panel ;;
+            
+            # BASES DE DATOS (16-18)
+            16) create_db_wizard ;;
+            17) db_backup_menu ;;
+            18) 
+                # Submenú Túneles
+                echo -e "\n${BOLD}${CYAN}🚇 GESTOR DE TÚNELES SSH${NC}\n"
+                echo -e "${GREEN} 1)${NC} ⏳ Crear Túnel Temporal"
+                echo -e "${GREEN} 2)${NC} 🔄 Crear Túnel Persistente"
+                echo -e "${GREEN} 3)${NC} 🔍 Ver Estado"
+                echo -e "${RED} 4)${NC} ❌ Cerrar Todos los Túneles"
+                echo -e "${RED} 0)${NC} Volver\n"
+                echo -e -n "${YELLOW}Opción: ${NC}"
+                read -r t_choice
+                case $t_choice in
+                    1) db_tunnel_menu ;;
+                    2) persistent_tunnel_menu ;;
+                    3) check_tunnel_status ;;
+                    4) close_tunnels ;;
+                    0) ;;
+                    *) print_error "Opción no válida" ;;
+                esac
+                ;;
+            
+            # SISTEMA & SEGURIDAD (19-21)
+            19) full_stack_audit ;;
+            20) 
+                # Unified Security Menu
+                echo -e "\n${BOLD}${CYAN}🛡️  SEGURIDAD & FIREWALL${NC}\n"
+                echo -e "${GREEN} 1)${NC} 🔒 Auditoría de Seguridad"
+                echo -e "${GREEN} 2)${NC} 🔥 Firewall Manager (Puertos)"
+                echo -e "${GREEN} 3)${NC} 🔑 Hardening SSH"
+                echo -e "${RED} 0)${NC} Volver\n"
+                echo -e -n "${YELLOW}Opción: ${NC}"
+                read -r sec_choice
+                case $sec_choice in
+                    1) security_audit ;;
+                    2) firewall_manager ;;
+                    3) 
+                        print_header "🔑 SSH HARDENING"
+                        echo "Esta función está en desarrollo."
+                        echo "Por ahora usa Opción 21 (VPS Architect) > Security Manager"
+                        ;;
+                    0) ;;
+                esac
+                ;;
+            21) vps_architect_menu ;;
+            
+            # ═══════════════════════════════════════════
+            # CONEXIÓN & ARCHIVOS (22-24)
+            # ═══════════════════════════════════════════
+            22) quick_connect ;;
+            23) upload_file ;;
+            24) download_file ;;
+            
+            # ═══════════════════════════════════════════
+            # CONFIGURACIÓN (25)
+            # ═══════════════════════════════════════════
+            25) run_configuration ;;
+            
+            # ═══════════════════════════════════════════
+            # SALIR
+            # ═══════════════════════════════════════════
             q) 
                 close_ssh_connection
                 echo -e "${GREEN}¡Hasta luego! 🦊${NC}"
