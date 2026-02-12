@@ -206,8 +206,34 @@ system_updater() {
 manage_vps_ssh_keys() {
     print_header "🔑 GESTIÓN SSH VPS"
     
-    # 1. Check if we already have access
-    print_info "Verificando acceso actual..."
+    # Ask user what they need
+    echo -e "${BOLD}¿Para qué necesitas la llave SSH?${NC}\n"
+    echo -e "${GREEN} 1)${NC} 🌐 GitHub/GitLab + VPS ${DIM}(Configuración completa)${NC}"
+    echo -e "${GREEN} 2)${NC} 📦 Solo GitHub/GitLab ${DIM}(Uso local, sin VPS)${NC}"
+    echo -e "${YELLOW} 0)${NC} Cancelar\n"
+    echo -n "Opción: "
+    read -r ssh_mode
+    
+    local skip_vps=false
+    case $ssh_mode in
+        1) 
+            print_info "Modo: GitHub/GitLab + VPS"
+            ;;
+        2) 
+            print_info "Modo: Solo GitHub/GitLab (Local)"
+            skip_vps=true
+            ;;
+        0|*) 
+            return
+            ;;
+    esac
+    
+    echo ""
+    
+    # 1. Check if we already have access (only if VPS mode)
+    if [[ "$skip_vps" == false ]]; then
+        print_info "Verificando acceso actual al VPS..."
+    fi
     # We use a trick: try to connect with the identity file if it exists, or just try.
     # Note: 'build_ssh_cmd' usually adds sshpass if password is set, we want to test WITHOUT password if possible 
     # to see if keys work.
@@ -257,23 +283,71 @@ manage_vps_ssh_keys() {
     
     print_info "Usando llave: $key_file"
 
-    # Check Key connection
+    # === SHOW PUBLIC KEY AND INSTRUCTIONS ===
+    print_separator
+    print_header "📋 TU LLAVE PÚBLICA SSH"
+    
+    echo -e "${BOLD}${CYAN}Copia esta llave completa:${NC}\n"
+    cat "$key_file"
+    echo ""
+    
+    print_separator
+    print_header "📖 CÓMO AGREGAR A GITHUB/GITLAB"
+    
+    echo -e "${BOLD}${GREEN}GitHub:${NC}"
+    echo -e "  1. Ve a: ${CYAN}https://github.com/settings/keys${NC}"
+    echo -e "  2. Click en ${GREEN}'New SSH key'${NC}"
+    echo -e "  3. Title: ${DIM}VPS Deploy Key ($(date +%Y-%m-%d))${NC}"
+    echo -e "  4. Key type: ${DIM}Authentication Key${NC}"
+    echo -e "  5. Pega la llave completa de arriba ☝️"
+    echo -e "  6. Click ${GREEN}'Add SSH key'${NC}"
+    echo ""
+    
+    echo -e "${BOLD}${BLUE}GitLab:${NC}"
+    echo -e "  1. Ve a: ${CYAN}https://gitlab.com/-/profile/keys${NC}"
+    echo -e "  2. Title: ${DIM}VPS Deploy Key ($(date +%Y-%m-%d))${NC}"
+    echo -e "  3. Expiration: ${DIM}Sin expiración (o elige una fecha)${NC}"
+    echo -e "  4. Pega la llave completa de arriba ☝️"
+    echo -e "  5. Click ${BLUE}'Add key'${NC}"
+    echo ""
+    
+    echo -e "${BOLD}${YELLOW}Nota:${NC} ${DIM}La llave ya está copiada arriba. Asegúrate de copiar TODO el texto.${NC}"
+    echo ""
+    
+    echo -e "Presiona Enter cuando hayas agregado la llave a GitHub/GitLab..."
+    read -r
+    
+    print_separator
+
+    # Skip VPS steps if in local-only mode
+    if [[ "$skip_vps" == true ]]; then
+        print_success "✅ Llave SSH lista para usar con GitHub/GitLab"
+        echo -e "${BOLD}Próximos pasos:${NC}"
+        echo -e "  • Usa ${CYAN}Opción 2 (Clonar desde Git)${NC} para clonar repos privados"
+        echo -e "  • Configura Git globalmente con: ${DIM}git config --global user.name \"Tu Nombre\"${NC}"
+        echo -e "  • Configura email con: ${DIM}git config --global user.email \"tu@email.com\"${NC}"
+        return
+    fi
+
+    # Check Key connection to VPS
+    print_info "Probando conexión con VPS..."
     if ssh -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=no -i "${key_file%.pub}" "${VPS_USER}@${VPS_IP}" exit 2>/dev/null; then
         print_success "¡Tu llave SSH ya está autorizada en el VPS!"
-        echo -e "No es necesario hacer nada más. ✅"
+        echo -e "✅ Todo listo. Ahora puedes usar ${CYAN}Opción 11 (Deploy from Git)${NC}"
         return
     fi
     
-    print_info "Instalando llave pública..."
+    print_info "Instalando llave pública en el VPS..."
     
     # Run ssh-copy-id but handle output
     # If using sshpass is an option, we use it to avoid asking password again if we have it
     if [[ -n "$SSH_PASS" ]]; then
-        if command -v sshpass >/dev/null; then
+        if command -v sshpass > /dev/null; then
             export SSHPASS="$SSH_PASS"
             # Try to install with sshpass
-            if sshpass -e ssh-copy-id -p "$VPS_PORT" -o StrictHostKeyChecking=no -i "$key_file" "${VPS_USER}@${VPS_IP}" >/dev/null 2>&1; then
-                 print_success "Llave instalada exitosamente (Automático)."
+            if sshpass -e ssh-copy-id -p "$VPS_PORT" -o StrictHostKeyChecking=no -i "$key_file" "${VPS_USER}@${VPS_IP}" > /dev/null 2>&1; then
+                 print_success "Llave instalada exitosamente en VPS (Automático)."
+                 echo -e "✅ Todo listo. Ahora puedes usar ${CYAN}Opción 11 (Deploy from Git)${NC}"
                  return
             fi
             # If sshpass fails, it might be a Wrong Password in .env
@@ -293,9 +367,10 @@ manage_vps_ssh_keys() {
     
     # Check result
     if ssh -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=no -i "${key_file%.pub}" "${VPS_USER}@${VPS_IP}" exit 2>/dev/null; then
-        print_success "Llave instalada exitosamente."
+        print_success "Llave instalada exitosamente en VPS."
+        echo -e "✅ Todo listo. Ahora puedes usar ${CYAN}Opción 11 (Deploy from Git)${NC}"
     else
-        print_error "No se pudo instalar la llave."
+        print_error "No se pudo instalar la llave en el VPS."
     fi
 }
 

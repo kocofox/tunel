@@ -54,63 +54,60 @@ show_menu() {
     show_connection_status
     echo ""
     
-    # ============ SECCIÓN LOCAL ============
-    print_section_header "🖥️  ENTORNO LOCAL (Tu PC)"
-    echo ""
-    echo -e "${CYAN}  � PROYECTOS${NC}"
-    echo -e "   ${GREEN}1)${NC} 🚀 Launchpad (Ejecutar/Dockerizar Proyecto)"
-    echo -e "   ${GREEN}2)${NC} 📦 Clonar desde Git"
-    echo -e "   ${GREEN}3)${NC} 🏗️  Crear Nuevo Proyecto (Frameworks)"
-    echo ""
-    echo -e "${CYAN}  ⚙️  CONFIGURACIÓN LOCAL${NC}"
-    echo -e "   ${GREEN}4)${NC} 🩺 Doctor (Auditoría: Node, PHP, Docker...)"
-    echo -e "   ${GREEN}5)${NC} � Instaladores (Node, PHP, Python, DB)"
-    echo -e "   ${GREEN}6)${NC} 🌐 Dominios Locales (.test, .local)"
-    echo ""
-    echo -e "${CYAN}  🛠️  SERVICIOS & UTILIDADES${NC}"
-    echo -e "   ${GREEN}7)${NC} 🎛️  Grid de Servicios (MySQL, Nginx, Redis...)"
-    echo -e "   ${GREEN}8)${NC} � Liberar Puerto"
-    echo -e "   ${GREEN}9)${NC} �️  Ver Logs (Laravel, Nginx, NPM...)"
-    echo ""
-    
     print_separator
     
-    # ============ SECCIÓN REMOTA ============
-    print_section_header "☁️  SERVIDOR REMOTO (VPS)"
-    echo ""
-    echo -e "${CYAN}  🌍 SITIOS & APLICACIONES${NC}"
-    echo -e "  ${GREEN}10)${NC} � Gestor de Sitios (.env, Artisan, PM2)"
-    echo -e "  ${GREEN}11)${NC} 🚀 Desplegar desde Git"
-    echo -e "  ${GREEN}12)${NC} 🎮 Consola Remota (Artisan/Seeds/Scripts)"
-    echo ""
-    echo -e "${CYAN}  🌐 SERVIDOR WEB${NC}"
-    echo -e "  ${GREEN}13)${NC} 🏗️  Dominios & VHosts ${YELLOW}[+Parking]${NC}"
-    echo -e "  ${GREEN}14)${NC} 🔒 Certificados SSL (Let's Encrypt)"
-    echo -e "  ${GREEN}15)${NC} 🌀 Nginx/Apache (Control & Logs)"
-    echo ""
-    echo -e "${CYAN}  💾 BASES DE DATOS${NC}"
-    echo -e "  ${GREEN}16)${NC} 🗄️  Crear/Eliminar DB"
-    echo -e "  ${GREEN}17)${NC} 💾 Backups (MySQL, Postgres)"
-    echo -e "  ${GREEN}18)${NC} 🚇 Túnel SSH (Conectar local ↔ remoto)"
-    echo ""
-    echo -e "${CYAN}  � SISTEMA & SEGURIDAD${NC}"
-    echo -e "  ${GREEN}19)${NC} 📊 Auditoría Completa (CPU, RAM, Disco)"
-    echo -e "  ${GREEN}20)${NC} 🛡️  Seguridad & Firewall"
-    echo -e "  ${GREEN}21)${NC} 🏗️  VPS Architect (Setup desde cero)"
-    echo ""
+    # Two-column layout
+    local col1_width=38
+    local col2_width=38
     
+    printf "${CYAN}%-${col1_width}s${NC} ${CYAN}%-${col2_width}s${NC}\n" "  💻 ENTORNO LOCAL" "  ☁️  SERVIDOR REMOTO"
+    printf "%-${col1_width}s %-${col2_width}s\n" "  ────────────────────────────────────" "  ────────────────────────────────────"
+    
+    # Row 1
+    printf "${GREEN}1)${NC} %-${col1_width}s ${GREEN}10)${NC} %-${col2_width}s\n" "🚀 Launchpad" "🎯 Gestor de Sitios"
+    
+    # Row 2
+    printf "${GREEN}2)${NC} %-${col1_width}s ${GREEN}11)${NC} %-${col2_width}s\n" "📦 Clonar desde Git" "🚀 Desplegar desde Git"
+    
+    # Row 3
+    printf "${GREEN}3)${NC} %-${col1_width}s ${GREEN}12)${NC} %-${col2_width}s\n" "🏗️  Crear Nuevo Proyecto" "🎮 Consola Remota"
+    
+    # Row 4
+    printf "${GREEN}4)${NC} %-${col1_width}s ${GREEN}13)${NC} %-${col2_width}s\n" "🩺 Doctor (Auditoría)" "🏗️  Dominios & VHosts"
+    
+    # Row 5
+    printf "${GREEN}5)${NC} %-${col1_width}s ${GREEN}14)${NC} %-${col2_width}s\n" "📦 Instaladores (Node/PHP/DB)" "🔒 Certificados SSL"
+    
+    # Row 6
+    printf "${GREEN}6)${NC} %-${col1_width}s ${GREEN}15)${NC} %-${col2_width}s\n" "🌐 Dominios Locales" "🌀 Nginx/Apache"
+    
+    # Row 7
+    printf "${GREEN}7)${NC} %-${col1_width}s ${GREEN}16)${NC} %-${col2_width}s\n" "🎛️  Grid de Servicios" "🗄️  Crear/Eliminar DB"
+    
+    # Row 8
+    printf "${GREEN}8)${NC} %-${col1_width}s ${GREEN}17)${NC} %-${col2_width}s\n" "🔓 Liberar Puerto" "💾 Backups (MySQL/PG)"
+    
+    # Row 9
+    printf "${GREEN}9)${NC} %-${col1_width}s ${GREEN}18)${NC} %-${col2_width}s\n" "📊 Ver Logs" "🚇 Túnel SSH"
+    
+    # Row 10 (remote only)
+    printf "%-${col1_width}s ${GREEN}19)${NC} %-${col2_width}s\n" "" "📊 Auditoría Completa"
+    
+    # Row 11 (remote only)
+    printf "%-${col1_width}s ${GREEN}20)${NC} %-${col2_width}s\n" "" "🛡️  Seguridad & Firewall"
+    
+    # Row 12 (remote only)
+    printf "%-${col1_width}s ${GREEN}21)${NC} %-${col2_width}s\n" "" "🏗️  VPS Architect"
+    
+    # Row 13 (remote only)
+    printf "%-${col1_width}s ${GREEN}22)${NC} %-${col2_width}s\n" "" "🔑 Gestionar Claves SSH"
+    
+    echo ""
     print_separator
     
-    # ============ SECCIÓN CONEXIÓN ============
-    print_section_header "🔗 CONEXIÓN & ARCHIVOS"
-    echo -e "  ${GREEN}22)${NC} � SSH Rápido (Terminal)"
-    echo -e "  ${GREEN}23)${NC} ⬆️  Subir Archivo (Local → VPS)"
-    echo -e "  ${GREEN}24)${NC} ⬇️  Descargar Archivo (VPS → Local)"
-    echo ""
-    
-    # ============ CONFIGURACIÓN ============
-    print_section_header "⚙️  CONFIGURACIÓN"
-    echo -e "  ${GREEN}25)${NC} � Configurar VPS (.env, IPs, SSH Keys)"
+    # Footer options
+    print_section_header "🔗 CONEXIÓN & CONFIG"
+    printf "${GREEN}23)${NC} 🖥️  SSH Rápido    ${GREEN}24)${NC} ⬆️  Subir Archivo    ${GREEN}25)${NC} ⬇️  Descargar    ${GREEN}26)${NC} ⚙️  Config VPS\n"
     echo ""
     
     print_separator
@@ -339,13 +336,14 @@ main() {
                 esac
                 ;;
             21) vps_architect_menu ;;
+            22) manage_vps_ssh_keys ;;
             
             # ═══════════════════════════════════════════
             # CONEXIÓN & ARCHIVOS (22-24)
             # ═══════════════════════════════════════════
             22) quick_connect ;;
-            23) upload_file ;;
-            24) download_file ;;
+            24) upload_file ;;
+            25) download_file ;;
             
             # ═══════════════════════════════════════════
             # CONFIGURACIÓN (25)

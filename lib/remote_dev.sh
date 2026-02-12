@@ -668,11 +668,157 @@ git_deploy_wizard() {
         fi
         
         echo -e "\n${CYAN}Actualizando código...${NC}"
-        if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git pull origin $current_branch 2>&1 | grep -E 'file changed|Fast-forward|Already up to date|Updating'"; then
-             print_error "Git Pull falló. Revisa conflictos o permisos."
-             return 1
+        
+        # Capture full git pull output
+        local pull_output=$($ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git pull origin $current_branch 2>&1")
+        local pull_status=$?
+        
+        if [[ $pull_status -eq 0 ]]; then
+            echo "$pull_output" | grep -E 'file changed|Fast-forward|Already up to date|Updating' || echo "$pull_output"
+            print_success "✓ Código actualizado"
+        else
+            # Git pull failed - show error and options
+            print_error "✖ Git Pull falló"
+            
+            print_separator
+            print_header "🔍 ERROR DETECTADO"
+            echo -e "${DIM}$pull_output${NC}\n"
+            
+            # Analyze error type
+            local error_type=""
+            if echo "$pull_output" | grep -qE "would be overwritten|would be deleted"; then
+                error_type="conflicts"
+            elif echo "$pull_output" | grep -qE "Your local changes"; then
+                error_type="uncommitted"
+            elif echo "$pull_output" | grep -qE "Permission denied|Could not read"; then
+                error_type="permission"
+            elif echo "$pull_output" | grep -qE "Could not resolve host|Connection"; then
+                error_type="connection"
+            else
+                error_type="unknown"
+            fi
+            
+            print_separator
+            print_header "🛠️  OPCIONES DE RECUPERACIÓN"
+            
+            case $error_type in
+                conflicts|uncommitted)
+                    echo -e "${BOLD}Tienes cambios locales que bloquean el pull.${NC}\n"
+                    echo -e "${GREEN} 1)${NC} 🗑️  Descartar cambios locales ${DIM}(git reset --hard)${NC}"
+                    echo -e "${GREEN} 2)${NC} 📦 Guardar cambios temporalmente ${DIM}(git stash)${NC}"
+                    echo -e "${GREEN} 3)${NC} 🖥️  Ir a consola remota para resolver manualmente"
+                    echo -e "${YELLOW} 0)${NC} ❌ Cancelar deploy\n"
+                    ;;
+                permission)
+                    echo -e "${BOLD}Problema de permisos o SSH.${NC}\n"
+                    echo -e "${GREEN} 1)${NC} 🔧 Reparar permisos del directorio"
+                    echo -e "${GREEN} 2)${NC} 🖥️  Ir a consola remota para revisar"
+                    echo -e "${YELLOW} 0)${NC} ❌ Cancelar deploy\n"
+                    ;;
+                connection)
+                    echo -e "${BOLD}Problema de conexión a GitHub/GitLab.${NC}\n"
+                    echo -e "${GREEN} 1)${NC} 🔄 Reintentar pull"
+                    echo -e "${GREEN} 2)${NC} 🔑 Verificar llaves SSH (Opción 22)"
+                    echo -e "${YELLOW} 0)${NC} ❌ Cancelar deploy\n"
+                    ;;
+                *)
+                    echo -e "${GREEN} 1)${NC} 🔄 Reintentar pull"
+                    echo -e "${GREEN} 2)${NC} 🖥️  Ir a consola remota para resolver manualmente"
+                    echo -e "${YELLOW} 0)${NC} ❌ Cancelar deploy\n"
+                    ;;
+            esac
+            
+            echo -n "Opción: "
+            read -r recovery_opt
+            
+            case $error_type in
+                conflicts|uncommitted)
+                    case $recovery_opt in
+                        1)
+                            print_info "Descartando cambios locales..."
+                            $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git reset --hard origin/$current_branch"
+                            print_info "Reintentando pull..."
+                            if $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git pull origin $current_branch 2>&1"; then
+                                print_success "✓ Pull exitoso tras reset"
+                            else
+                                print_error "Pull falló nuevamente"
+                                return 1
+                            fi
+                            ;;
+                        2)
+                            print_info "Guardando cambios en stash..."
+                            $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git stash"
+                            print_info "Reintentando pull..."
+                            if $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git pull origin $current_branch 2>&1"; then
+                                print_success "✓ Pull exitoso. Cambios guardados en stash."
+                                echo -e "${DIM}Recupera con: git stash pop${NC}"
+                            else
+                                print_error "Pull falló nuevamente"
+                                return 1
+                            fi
+                            ;;
+                        3)
+                            print_info "Abriendo consola remota..."
+                            echo -e "${CYAN}Resuelve el conflicto y escribe 'exit' cuando termines.${NC}"
+                            $ssh_cmd -t "${VPS_USER}@${VPS_IP}" "cd $target && bash"
+                            
+                            echo -e "\n¿Continuar con el deploy? (s/n)"
+                            read -r continue_deploy
+                            [[ ! "$continue_deploy" =~ ^[Ss]$ ]] && return 1
+                            ;;
+                        0|*)
+                            print_warning "Deploy cancelado"
+                            return 1
+                            ;;
+                    esac
+                    ;;
+                permission)
+                    case $recovery_opt in
+                        1)
+                            print_info "Reparando permisos..."
+                            $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo chown -R ${VPS_USER}:${VPS_USER} $target"
+                            print_info "Reintentando..."
+                            $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git pull origin $current_branch 2>&1" && print_success "✓ Pull exitoso" || return 1
+                            ;;
+                        2)
+                            $ssh_cmd -t "${VPS_USER}@${VPS_IP}" "cd $target && bash"
+                            ;;
+                        0|*)
+                            return 1
+                            ;;
+                    esac
+                    ;;
+                connection)
+                    case $recovery_opt in
+                        1)
+                            print_info "Reintentando..."
+                            sleep 2
+                            $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git pull origin $current_branch 2>&1" && print_success "✓ Pull exitoso" || return 1
+                            ;;
+                        2)
+                            print_info "Ejecuta: ${CYAN}./manager.sh${NC} → Opción 22"
+                            return 1
+                            ;;
+                        0|*)
+                            return 1
+                            ;;
+                    esac
+                    ;;
+                *)
+                    case $recovery_opt in
+                        1)
+                            $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && git pull origin $current_branch 2>&1" && print_success "✓ Pull exitoso" || return 1
+                            ;;
+                        2)
+                            $ssh_cmd -t "${VPS_USER}@${VPS_IP}" "cd $target && bash"
+                            ;;
+                        0|*)
+                            return 1
+                            ;;
+                    esac
+                    ;;
+            esac
         fi
-        print_success "✓ Código actualizado"
     elif $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -d $target ]"; then
         # Dir exists empty or non-git
         if $ssh_cmd "${VPS_USER}@${VPS_IP}" "[ -z \"\$(ls -A $target)\" ]"; then

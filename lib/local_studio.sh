@@ -767,21 +767,168 @@ local_deploy_menu() {
                    # Branch selection for existing repo
                    git_branch_selector "$target_dir"
                    local selected_branch="$SELECTED_BRANCH"
-                   
-                   echo -e "\n¿Deseas actualizar (${BOLD}git pull${NC}) en branch ${CYAN}$selected_branch${NC}? (s/n)"
-                   read -r update_op
-                   
-                   if [[ "$update_op" =~ ^[Ss]$ ]]; then
-                       print_info "Actualizando repositorio..."
-                       cd "$target_dir" || return
-                       echo -e "\n${CYAN}Actualizando código...${NC}"
-                        if git pull origin "$selected_branch" 2>&1 | grep -E 'file changed|Fast-forward|Already up to date|Updating'; then
-                           print_success "✓ Repositorio actualizado"
-                           clone_success=true
-                           is_update=true
-                       else
-                           print_error "Fallo al ejecutar git pull."
-                       fi
+                                      echo -e "\n¿Deseas actualizar (${BOLD}git pull${NC}) en branch ${CYAN}$selected_branch${NC}? (s/n)"
+                    read -r update_op
+                    
+                    if [[ "$update_op" =~ ^[Ss]$ ]]; then
+                        print_info "Actualizando repositorio..."
+                        cd "$target_dir" || return
+                        echo -e "\n${CYAN}Actualizando código...${NC}"
+                        
+                        # Capture full git pull output
+                        local pull_output=$(git pull origin "$selected_branch" 2>&1)
+                        local pull_status=$?
+                        
+                        if [[ $pull_status -eq 0 ]]; then
+                            echo "$pull_output" | grep -E 'file changed|Fast-forward|Already up to date|Updating' || echo "$pull_output"
+                            print_success "✓ Repositorio actualizado"
+                            clone_success=true
+                            is_update=true
+                        else
+                            # Git pull failed - show error and options
+                            print_error "✖ Git Pull falló"
+                            
+                            print_separator
+                            print_header "🔍 ERROR DETECTADO"
+                            echo -e "${DIM}$pull_output${NC}\n"
+                            
+                            # Analyze error type
+                            local error_type=""
+                            if echo "$pull_output" | grep -qE "would be overwritten|would be deleted"; then
+                                error_type="conflicts"
+                            elif echo "$pull_output" | grep -qE "Your local changes"; then
+                                error_type="uncommitted"
+                            elif echo "$pull_output" | grep -qE "Permission denied|Could not read"; then
+                                error_type="permission"
+                            elif echo "$pull_output" | grep -qE "Could not resolve host|Connection"; then
+                                error_type="connection"
+                            else
+                                error_type="unknown"
+                            fi
+                            
+                            print_separator
+                            print_header "🛠️  OPCIONES DE RECUPERACIÓN"
+                            
+                            case $error_type in
+                                conflicts|uncommitted)
+                                    echo -e "${BOLD}Tienes cambios locales que bloquean el pull.${NC}\n"
+                                    echo -e "${GREEN} 1)${NC} 🗑️  Descartar cambios locales ${DIM}(git reset --hard)${NC}"
+                                    echo -e "${GREEN} 2)${NC} 📦 Guardar cambios temporalmente ${DIM}(git stash)${NC}"
+                                    echo -e "${GREEN} 3)${NC} 📝 Ver status de Git"
+                                    echo -e "${YELLOW} 0)${NC} ❌ Cancelar\n"
+                                    ;;
+                                permission)
+                                    echo -e "${BOLD}Problema de permisos.${NC}\n"
+                                    echo -e "${GREEN} 1)${NC} 🔧 Reparar permisos del directorio"
+                                    echo -e "${GREEN} 2)${NC} 📝 Ver detalles del error"
+                                    echo -e "${YELLOW} 0)${NC} ❌ Cancelar\n"
+                                    ;;
+                                connection)
+                                    echo -e "${BOLD}Problema de conexión a GitHub/GitLab.${NC}\n"
+                                    echo -e "${GREEN} 1)${NC} 🔄 Reintentar pull"
+                                    echo -e "${GREEN} 2)${NC} 🔑 Configurar llaves SSH (Opción 22)"
+                                    echo -e "${YELLOW} 0)${NC} ❌ Cancelar\n"
+                                    ;;
+                                *)
+                                    echo -e "${GREEN} 1)${NC} 🔄 Reintentar pull"
+                                    echo -e "${GREEN} 2)${NC} 📝 Ver git status"
+                                    echo -e "${YELLOW} 0)${NC} ❌ Cancelar\n"
+                                    ;;
+                            esac
+                            
+                            echo -n "Opción: "
+                            read -r recovery_opt
+                            
+                            case $error_type in
+                                conflicts|uncommitted)
+                                    case $recovery_opt in
+                                        1)
+                                            print_info "Descartando cambios locales..."
+                                            git reset --hard "origin/$selected_branch"
+                                            print_info "Reintentando pull..."
+                                            if git pull origin "$selected_branch" 2>&1; then
+                                                print_success "✓ Pull exitoso tras reset"
+                                                clone_success=true
+                                                is_update=true
+                                            else
+                                                print_error "Pull falló nuevamente"
+                                            fi
+                                            ;;
+                                        2)
+                                            print_info "Guardando cambios en stash..."
+                                            git stash
+                                            print_info "Reintentando pull..."
+                                            if git pull origin "$selected_branch" 2>&1; then
+                                                print_success "✓ Pull exitoso. Cambios guardados en stash."
+                                                echo -e "${DIM}Recupera con: git stash pop${NC}"
+                                                clone_success=true
+                                                is_update=true
+                                            else
+                                                print_error "Pull falló nuevamente"
+                                            fi
+                                            ;;
+                                        3)
+                                            git status
+                                            echo -e "\nPresiona Enter para continuar..."
+                                            read -r
+                                            ;;
+                                        0|*)
+                                            print_warning "Operación cancelada"
+                                            return
+                                            ;;
+                                    esac
+                                    ;;
+                                permission)
+                                    case $recovery_opt in
+                                        1)
+                                            print_info "Reparando permisos..."
+                                            sudo chown -R "$(whoami)" "$target_dir"
+                                            print_info "Reintentando..."
+                                            git pull origin "$selected_branch" 2>&1 && print_success "✓ Pull exitoso" && clone_success=true && is_update=true
+                                            ;;
+                                        2)
+                                            echo "$pull_output"
+                                            echo -e "\nPresiona Enter para continuar..."
+                                            read -r
+                                            ;;
+                                        0|*)
+                                            return
+                                            ;;
+                                    esac
+                                    ;;
+                                connection)
+                                    case $recovery_opt in
+                                        1)
+                                            print_info "Reintentando..."
+                                            sleep 2
+                                            git pull origin "$selected_branch" 2>&1 && print_success "✓ Pull exitoso" && clone_success=true && is_update=true
+                                            ;;
+                                        2)
+                                            print_info "Ejecuta: ${CYAN}./manager.sh${NC} → Opción 22"
+                                            return
+                                            ;;
+                                        0|*)
+                                            return
+                                            ;;
+                                    esac
+                                    ;;
+                                *)
+                                    case $recovery_opt in
+                                        1)
+                                            git pull origin "$selected_branch" 2>&1 && print_success "✓ Pull exitoso" && clone_success=true && is_update=true
+                                            ;;
+                                        2)
+                                            git status
+                                            echo -e "\nPresiona Enter para continuar..."
+                                            read -r
+                                            ;;
+                                        0|*)
+                                            return
+                                            ;;
+                                    esac
+                                    ;;
+                            esac
+                        fi
                    else
                         print_warning "Operación cancelada."
                         return
