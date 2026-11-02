@@ -472,3 +472,139 @@ cwp_doctor() {
     
     print_success "Diagnóstico finalizado."
 }
+
+system_maintenance_utilities() {
+    print_header "🧹 UTILIDADES DE MANTENIMIENTO VPS"
+    local ssh_cmd=$(build_ssh_cmd)
+    local os_id=$(get_remote_os)
+    get_os_info "$os_id"
+    
+    echo -e "${BOLD}Selecciona una tarea de mantenimiento:${NC}"
+    echo -e "${GREEN} 1)${NC} 🗑️  Limpiar Carpeta Temporal (/tmp)"
+    echo -e "${GREEN} 2)${NC} 📜 Limpiar Logs del Sistema (Truncar)"
+    echo -e "${GREEN} 3)${NC} 📦 Limpiar Cache de Paquetes ($PKG_MANAGER)"
+    echo -e "${GREEN} 4)${NC} 🍪 Limpiar Sesiones PHP antiguas"
+    echo -e "${GREEN} 5)${NC} 🔄 Reiniciar Servicios (Menú)"
+    echo -e "${RED} 6)${NC} 🚨 LIMPIADOR DE EMERGENCIA (Disco Lleno)"
+    echo -e "${RED} 0)${NC} Volver"
+    echo ""
+    echo -n "Opción: "
+    read -r m_op
+    
+    case $m_op in
+        1)
+            print_info "Limpiando archivos en /tmp (mayores a 1 día)..."
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo find /tmp -type f -atime +1 -delete 2>/dev/null || true"
+            print_success "Limpieza de /tmp completada."
+            ;;
+        2)
+            print_info "Limpiando logs del sistema según distro ($os_id)..."
+            if [[ "$os_id" == "debian" || "$os_id" == "ubuntu" ]]; then
+                # Debian/Ubuntu style
+                $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo find /var/log -type f -name '*.gz' -delete && sudo find /var/log -type f -name '*.[0-9]' -delete && sudo find /var/log -type f -exec truncate -s 0 {} +"
+            else
+                # RHEL/CentOS/Alma style
+                $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo find /var/log -type f -name '*.gz' -delete && sudo find /var/log -type f -name '*-202*' -delete && sudo find /var/log -type f -exec truncate -s 0 {} +"
+            fi
+            print_success "Logs truncados y rotaciones antiguas eliminadas."
+            ;;
+        3)
+            print_info "Limpiando cache de $PKG_MANAGER..."
+            if [[ "$PKG_MANAGER" == "apt-get" ]]; then
+                $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo apt-get clean && sudo apt-get autoremove -y"
+            elif [[ "$PKG_MANAGER" == "dnf" ]]; then
+                $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo dnf clean all && sudo dnf autoremove -y"
+            else
+                $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo $PKG_MANAGER clean all 2>/dev/null || true"
+            fi
+            print_success "Cache de paquetes liberada."
+            ;;
+        4)
+            print_info "Buscando sesiones PHP con más de 24h..."
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo find /var/lib/php/sessions -type f -cmin +1440 -delete 2>/dev/null || true"
+            print_success "Sesiones antiguas eliminadas."
+            ;;
+        5)
+            # Simple restart menu
+            echo -e "\n${BOLD}Reiniciar Servicio:${NC}"
+            echo "1) Nginx  2) Apache  3) MySQL  4) PHP-FPM  0) Cancelar"
+            read -r r_srv
+            case $r_srv in
+                1) $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo systemctl restart nginx" && print_success "Nginx reiniciado" ;;
+                2) $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo systemctl restart apache2 || sudo systemctl restart httpd" && print_success "Apache reiniciado" ;;
+                3) $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo systemctl restart mysql || sudo systemctl restart mariadb" && print_success "SQL reiniciado" ;;
+                4) $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo systemctl restart php*-fpm" && print_success "PHP-FPM reiniciado" ;;
+            esac
+            ;;
+        6)
+            emergency_disk_cleaner
+            ;;
+        0) return ;;
+    esac
+}
+
+emergency_disk_cleaner() {
+    print_header "🚨 EMERGENCY DISK CLEANER"
+    local ssh_cmd=$(build_ssh_cmd)
+    
+    print_warning "ESTADO DEL DISCO ACTUAL:"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "df -h /"
+    
+    echo -e "\n${BOLD}Iniciando escaneo de grandes archivos...${NC}"
+    # Find files > 500MB in common log areas
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "find /usr/local/apache/logs /usr/local/apache/domlogs /var/log -type f -size +500M -exec ls -lh {} + 2>/dev/null"
+    
+    echo -e "\n${BOLD}¿Deseas proceder con la limpieza de emergencia?${NC}"
+    echo -e "1) Truncar logs de Apache/ModSec (SEGURO - libera espacio sin borrar archivos)"
+    echo -e "2) Limpiar cache de NVM/Node (si ocupa mucho)"
+    echo -e "3) Limpiar backups antiguos en /backup"
+    echo -e "4) LIMPIEZA TOTAL (Todo lo anterior + cache de paquetes)"
+    echo -e "0) Salir"
+    read -r em_op
+    
+    case $em_op in
+        1|4)
+            print_info "Truncando logs de Apache y ModSecurity..."
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo find /usr/local/apache/logs /usr/local/apache/domlogs -type f -name '*.log' -exec truncate -s 0 {} +"
+            print_success "Logs truncados."
+            ;;
+    esac
+    
+    case $em_op in
+        2|4)
+            print_info "Limpiando cache de NVM y versiones antiguas..."
+            # Note: This is a bit aggressive, but we are in emergency
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "source /opt/nvm/nvm.sh 2>/dev/null && nvm cache clear || true"
+            # If /opt/nvm is huge, maybe suggest manual cleanup
+            print_warning "Si /opt/nvm sigue ocupando mucho, considera eliminar versiones de Node no usadas manualmente."
+            ;;
+    esac
+    
+    case $em_op in
+        3|4)
+            print_info "Limpiando backups antiguos en /backup (mayores a 15 días)..."
+            $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo find /backup -type f -mtime +15 -delete 2>/dev/null || true"
+            print_success "Backups antiguos eliminados."
+            ;;
+    esac
+    
+    if [[ "$em_op" == "4" ]]; then
+        print_info "Ejecutando limpieza de sistema adicional..."
+        system_maintenance_utilities # Reusa la función anterior para limpiar /tmp y cache
+    fi
+    
+    echo -e "\n${BOLD}VERIFICANDO ESPACIO RECUPERADO:${NC}"
+    $ssh_cmd "${VPS_USER}@${VPS_IP}" "df -h /"
+    
+    echo -e "\n${BOLD}¿Intentar iniciar MySQL/MariaDB ahora? (s/n)${NC}"
+    read -r start_sql
+    if [[ "$start_sql" =~ ^[Ss]$ ]]; then
+        print_info "Iniciando servicio de Base de Datos..."
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo systemctl start mysqld || sudo systemctl start mariadb"
+        if $ssh_cmd "${VPS_USER}@${VPS_IP}" "systemctl is-active --quiet mysqld || systemctl is-active --quiet mariadb"; then
+            print_success "¡MySQL iniciado correctamente!"
+        else
+            print_error "MySQL no pudo iniciar. Revisa los logs: /var/lib/mysql/*.err"
+        fi
+    fi
+}

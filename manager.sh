@@ -26,6 +26,8 @@ GIT_KEY_PATH="${HOME}/.ssh/id_ed25519_git"
 
 # Load Modules
 source "${SCRIPT_DIR}/lib/utils.sh"
+source "${SCRIPT_DIR}/lib/tui_engine.sh"
+source "${SCRIPT_DIR}/lib/novice_wizards.sh"
 source "${SCRIPT_DIR}/lib/tunnels.sh"
 source "${SCRIPT_DIR}/lib/remote_sys.sh"
 source "${SCRIPT_DIR}/lib/remote_web.sh"
@@ -229,13 +231,49 @@ main() {
         esac
     fi
     
-    # Modo interactivo
+    # Modo interactivo TUI Guiado para Novatos
     while true; do
-        show_menu
-        echo -e -n "${YELLOW}Selecciona una opción [1-25, q=salir]: ${NC}"
-        read -r choice
+        local active_profile="Global (.env)"
+        if [[ -f "${HOME}/.tunel/.active_profile" ]]; then
+            active_profile=$(cat "${HOME}/.tunel/.active_profile")
+        fi
+
+        local header_title="Servidor: ${VPS_USER}@${VPS_IP}:${VPS_PORT} | Perfil: ${active_profile^^}"
+
+        local action
+        action=$(tui_select_menu "$header_title" \
+            "🩺 1) Doctor VPS (Reparación 1-Clic)|Diagnostica Nginx, Sockets PHP y liberaciones|doctor" \
+            "🎯 2) Gestor de Sitios Remotos|Explora carpetas, .env y archivos en VPS|10" \
+            "🚀 3) Desplegar Código Git|Publica o actualiza cambios desde Git al VPS|11" \
+            "🌐 4) Dominios / VHosts / SSL|Configura dominios, SSL y Domain Parking|13" \
+            "🗄️ 5) Bases de Datos & Backups|Crea bases de datos y gestiona respaldos|14" \
+            "🧹 6) Limpieza & Mantenimiento VPS|Elimina logs gigantes y archivos temporales|18" \
+            "🚀 7) Launchpad Local|Inicia dev servers locales y Dockeriza proyectos|1" \
+            "📦 8) Clonar Git Local|Descarga repositorios en tu máquina local|2" \
+            "🏗️ 9) Crear Proyecto Local|Asistente para Laravel, Vue, React, Node|3" \
+            "🩺 10) Doctor Local|Diagnostica puertos y entorno local|4" \
+            "📦 11) Instaladores Locales|Instala Node, PHP, Composer en tu PC|5" \
+            "🌐 12) Dominios Locales|Crea alias .test en /etc/hosts local|6" \
+            "🎛️ 13) Grid Servicios Local|Controla servicios locales de DB y Web|7" \
+            "🔓 14) Liberar Puerto Local|Elimina procesos trabados en puertos local|8" \
+            "📊 15) Ver Logs Locales|Monitorea logs del sistema local|9" \
+            "🎮 16) Consola Remota SSH|Abre terminal interactiva remota|12" \
+            "🌀 17) Panel Servidores Web|Reinicia y controla Nginx/Apache/PHP-FPM|15" \
+            "🚇 18) Túneles SSH|Conecta bases de datos remotas de forma segura|16" \
+            "🛡️ 19) Sistema / Seguridad|Auditoría, Firewall y claves SSH|17" \
+            "🖥️ 20) SSH Rápido|Abre sesión SSH instantánea con el VPS|20" \
+            "⬆️ 21) Subir Archivo|Envía un archivo local hacia el VPS|21" \
+            "⬇️ 22) Descargar Archivo|Trae un archivo remoto del VPS a tu PC|22" \
+            "⚙️ 23) Perfiles Multi-VPS|Gestiona y cambia entre varios VPS|23" \
+            "🔌 24) Probar Conexión|Verifica latencia y puerto SSH del VPS|24" \
+            "⚙️ 25) Configurar VPS|Asistente de configuración de IP y claves|25" \
+            "🚪 q) Salir|Cierra la sesión de Tunel Commander|q"
+        )
+
+        choice="$action"
         
         case $choice in
+            doctor) wizard_vps_doctor ;;
             # ═══════════════════════════════════════════
             # ENTORNO LOCAL (1-9)
             # ═══════════════════════════════════════════

@@ -605,6 +605,19 @@ git_deploy_wizard() {
         return
     fi
     
+    # --- SELECT MODE ---
+    echo -e "${BOLD}Elige el Modo de Despliegue:${NC}"
+    echo -e "${GREEN} 1)${NC} Sincronización Estándar (git pull directo en producción)"
+    echo -e "${GREEN} 2)${NC} Despliegue Zero-Downtime (Releases con enlace simbólico) ${YELLOW}[PREMIUM]${NC}"
+    echo -e -n "\n${YELLOW}Opción [1-2, default: 1]: ${NC}"
+    read -r deploy_mode
+    deploy_mode="${deploy_mode:-1}"
+    
+    if [[ "$deploy_mode" == "2" ]]; then
+        deploy_zero_downtime "$target" "$repo"
+        return $?
+    fi
+    
     # --- STEP 3: SYNC (Clone/Pull) ---
     print_header "📦 SINCRONIZANDO CÓDIGO"
     
@@ -937,7 +950,20 @@ git_deploy_wizard() {
          if [[ -z "$run_laravel" ]]; then run_laravel="Y"; fi
          
          if [[ "$run_laravel" =~ ^[YySs]$ ]]; then
-             $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan migrate --force"
+             if ! $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan migrate --force"; then
+                 print_warning "⚠️  Las migraciones fallaron. Esto puede ocurrir si la base de datos no existe en el VPS."
+                 echo -e "¿Deseas ejecutar el asistente para crear la Base de Datos y su Usuario ahora mismo? (s/n)"
+                 read -r db_now
+                 if [[ "$db_now" =~ ^[Ss]$ ]]; then
+                     create_db_wizard
+                     print_info "Reintentando las migraciones..."
+                     if $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan migrate --force"; then
+                         print_success "✓ Migraciones completadas exitosamente tras crear la base de datos."
+                     else
+                         print_error "Las migraciones volvieron a fallar."
+                     fi
+                 fi
+             fi
              ran_migrations=true
              $ssh_cmd "${VPS_USER}@${VPS_IP}" "cd $target && $php_bin artisan config:cache && $php_bin artisan route:cache && $php_bin artisan view:cache"
              cleared_cache=true
@@ -1399,4 +1425,91 @@ remote_console_wizard() {
         echo -e "\n${BOLD}[Enter para continuar]${NC}"
         read -r
     done
+}
+
+#===============================================================================
+# ZERO-DOWNTIME DEPLOYMENT (NEW FEATURE)
+#===============================================================================
+deploy_zero_downtime() {
+    local target="$1"
+    local repo="$2"
+    
+    print_header "🚀 DEPLOY ZERO-DOWNTIME (Symlink Pattern)"
+    
+    local release_name=$(date +%Y%m%d_%H%M%S)
+    local release_path="$target/releases/$release_name"
+    local shared_path="$target/shared"
+    
+    print_info "Preparando nuevo release en: $release_path"
+    
+    # Crear carpetas base remotas si no existen
+    remote_exec "mkdir -p $target/releases $shared_path"
+    
+    # Clonar repositorio directo en el directorio del release nuevo
+    print_info "Clonando repositorio..."
+    if ! remote_exec "git clone --depth 1 $repo $release_path"; then
+        print_error "Fallo al clonar repositorio."
+        return 1
+    fi
+    
+    # Enlazar archivos persistentes (.env & storage)
+    print_info "Enlazando recursos compartidos persistentes..."
+    # Si no existe .env en el shared, crear un template básico
+    remote_exec "if [ ! -f $target/.env ]; then touch $target/.env; fi"
+    
+    # Vincular .env al release
+    remote_exec "ln -sf $target/.env $release_path/.env"
+    
+    # Vincular almacenamiento persistente si es Laravel
+    if remote_exec "[ -f $release_path/artisan ]" "false" "true"; then
+        print_info "Estructura Laravel detectada. Configurando shared storage..."
+        remote_exec "mkdir -p $shared_path/storage/app/public $shared_path/storage/framework/cache $shared_path/storage/framework/sessions $shared_path/storage/framework/views $shared_path/storage/logs"
+        remote_exec "rm -rf $release_path/storage && ln -sf $shared_path/storage $release_path/storage"
+    fi
+    
+    # Instalar dependencias Composer
+    if remote_exec "[ -f $release_path/composer.json ]" "false" "true"; then
+        print_info "Instalando dependencias de Composer..."
+        remote_exec "cd $release_path && composer install --no-dev --optimize-autoloader"
+    fi
+    
+    # Compilar assets frontend (Node/Vue)
+    if remote_exec "[ -f $release_path/package.json ]" "false" "true"; then
+        print_info "Instalando dependencias NPM y compilando assets frontend..."
+        remote_exec "cd $release_path && npm install && npm run build"
+    fi
+    
+    # Correr migraciones si es Laravel
+    if remote_exec "[ -f $release_path/artisan ]" "false" "true"; then
+        print_info "Corriendo migraciones en base de datos..."
+        if ! remote_exec "cd $release_path && php artisan migrate --force"; then
+            print_warning "⚠️  Las migraciones fallaron. Esto puede ocurrir si la base de datos no existe en el VPS."
+            echo -e "¿Deseas ejecutar el asistente para crear la Base de Datos y su Usuario ahora mismo? (s/n)"
+            read -r db_now
+            if [[ "$db_now" =~ ^[Ss]$ ]]; then
+                create_db_wizard
+                print_info "Reintentando las migraciones..."
+                if remote_exec "cd $release_path && php artisan migrate --force"; then
+                    print_success "✓ Migraciones completadas exitosamente tras crear la base de datos."
+                else
+                    print_error "Las migraciones volvieron a fallar."
+                fi
+            fi
+        fi
+    fi
+    
+    # Intercambio atómico
+    print_info "Activando nuevo release (Intercambio Atómico)..."
+    remote_exec "ln -sfn $release_path $target/current"
+    
+    # Limpieza de versiones antiguas (Mantener solo las últimas 5)
+    print_info "Limpiando releases antiguos (manteniendo los últimos 5)..."
+    remote_exec "cd $target/releases && ls -t | tail -n +6 | xargs rm -rf 2>/dev/null || true"
+    
+    print_success "✓ Despliegue Zero-Downtime completado exitosamente!"
+    
+    show_next_steps \
+        "Asegúrate de que tu servidor web (Nginx/Apache) apunte a: $target/current (o $target/current/public para Laravel/Symfony)" \
+        "Tus archivos subidos por usuarios residen en: $shared_path/storage" \
+        "El .env maestro reside en: $target/.env"
 }

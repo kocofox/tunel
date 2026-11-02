@@ -998,6 +998,13 @@ add_parked_domain() {
                 "Esperar propagación DNS (~1 hora)" \
                 "Verificar con: ${DIM}dig +short $new_domain${NC}" \
                 "Renovar certificado SSL si lo tienes: Menú → Opción 14 → Renovar Certificados"
+            
+            # Proactive SSL Flow (NEW)
+            echo -e "\n¿Deseas solicitar/actualizar el certificado SSL (Let's Encrypt) para incluir '$new_domain' ahora mismo? (s/n)"
+            read -r ssl_now
+            if [[ "$ssl_now" =~ ^[Ss]$ ]]; then
+                ssl_manager
+            fi
         else
             print_error "✗ Error en configuración. Restaurando backup..."
             $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo mv ${config_file}.bak $config_file"
@@ -1043,6 +1050,13 @@ add_parked_domain() {
                 "Configurar DNS para $new_domain → $server_ip" \
                 "Esperar propagación DNS (~1 hora)" \
                 "Renovar certificado SSL (Opción 14)"
+            
+            # Proactive SSL Flow (NEW)
+            echo -e "\n¿Deseas solicitar/actualizar el certificado SSL (Let's Encrypt) para incluir '$new_domain' ahora mismo? (s/n)"
+            read -r ssl_now
+            if [[ "$ssl_now" =~ ^[Ss]$ ]]; then
+                ssl_manager
+            fi
         else
             print_error "✗ Error. Restaurando backup..."
             $ssh_cmd "${VPS_USER}@${VPS_IP}" "sudo mv ${config_file}.bak $config_file"

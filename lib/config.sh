@@ -25,11 +25,12 @@ run_configuration() {
     echo -e "${GREEN}  3)${NC} 🔍 Detectar llaves SSH existentes"
     echo -e "${GREEN}  4)${NC} 🧪 Probar conexión al VPS"
     echo -e "${GREEN}  5)${NC} 📊 Ver configuración completa"
+    echo -e "${GREEN}  6)${NC} 📂 Gestionar Perfiles de VPS (Multi-Server) ${YELLOW}[NUEVO]${NC}"
     echo -e "${BLUE}────────────────────────────────────────${NC}"
     echo -e "${RED}  0)${NC} ↩️  Volver al menú principal"
     echo ""
     
-    echo -e -n "${YELLOW}Selecciona una opción [0-5]: ${NC}"
+    echo -e -n "${YELLOW}Selecciona una opción [0-6]: ${NC}"
     read -r config_choice
     
     case $config_choice in
@@ -38,6 +39,7 @@ run_configuration() {
         3) detect_ssh_keys ;;
         4) test_connection ;;
         5) show_full_config ;;
+        6) profile_manager ;;
         0) return 0 ;;
         *) print_error "Opción inválida" ;;
     esac
@@ -262,4 +264,168 @@ show_full_config() {
     echo -e "\n${BOLD}${CYAN}═══ BASE DE DATOS ═══${NC}\n"
     echo -e "  PostgreSQL:     ${WHITE}localhost:${PG_LOCAL_PORT} → VPS:${PG_REMOTE_PORT}${NC}"
     echo -e "  MySQL:          ${WHITE}localhost:${MYSQL_LOCAL_PORT} → VPS:${MYSQL_REMOTE_PORT}${NC}"
+}
+
+#===============================================================================
+# MULTI-VPS PROFILE MANAGER (NEW FEATURE)
+#===============================================================================
+
+PROFILES_DIR="${HOME}/.tunel/profiles"
+
+profile_manager() {
+    mkdir -p "$PROFILES_DIR"
+    
+    while true; do
+        print_header "📂 GESTOR DE PERFILES MULTI-VPS"
+        
+        # Mostrar el perfil activo
+        local active_profile="Ninguno (usando .env global)"
+        if [[ -f "${HOME}/.tunel/.active_profile" ]]; then
+            active_profile=$(cat "${HOME}/.tunel/.active_profile")
+        fi
+        echo -e "Perfil Activo: ${CYAN}${active_profile}${NC}\n"
+        
+        echo -e "${GREEN} 1)${NC} 📋 Listar Perfiles Existentes"
+        echo -e "${GREEN} 2)${NC} 📂 Cambiar/Activar Perfil"
+        echo -e "${GREEN} 3)${NC} 🆕 Crear Nuevo Perfil"
+        echo -e "${GREEN} 4)${NC} 🗑️  Eliminar Perfil"
+        echo -e "${RED} 0)${NC} Volver\n"
+        
+        echo -e -n "${YELLOW}Selecciona una opción: ${NC}"
+        read -r p_op
+        
+        case $p_op in
+            1) list_profiles ;;
+            2) switch_profile ;;
+            3) create_new_profile ;;
+            4) delete_profile ;;
+            0) return 0 ;;
+            *) print_error "Opción inválida" ;;
+        esac
+        
+        echo -e "\n${YELLOW}Presiona ENTER para continuar...${NC}"
+        read -r
+    done
+}
+
+list_profiles() {
+    print_header "📋 PERFILES DISPONIBLES"
+    local profiles=($(ls -1 "$PROFILES_DIR" 2>/dev/null))
+    
+    if [[ ${#profiles[@]} -eq 0 ]]; then
+        print_warning "No hay perfiles guardados."
+        return 0
+    fi
+    
+    for p in "${profiles[@]}"; do
+        local ip=$(grep '^VPS_IP=' "$PROFILES_DIR/$p" | cut -d= -f2)
+        local user=$(grep '^VPS_USER=' "$PROFILES_DIR/$p" | cut -d= -f2)
+        echo -e "  • ${BOLD}$p${NC} (${CYAN}${user}@${ip}${NC})"
+    done
+}
+
+switch_profile() {
+    print_header "📂 ACTIVAR PERFIL"
+    local profiles=($(ls -1 "$PROFILES_DIR" 2>/dev/null))
+    
+    if [[ ${#profiles[@]} -eq 0 ]]; then
+        print_warning "No hay perfiles disponibles."
+        return 0
+    fi
+    
+    local i=1
+    for p in "${profiles[@]}"; do
+        local ip=$(grep '^VPS_IP=' "$PROFILES_DIR/$p" | cut -d= -f2)
+        local user=$(grep '^VPS_USER=' "$PROFILES_DIR/$p" | cut -d= -f2)
+        echo -e "  ${GREEN}$i)${NC} ${BOLD}$p${NC} (${CYAN}${user}@${ip}${NC})"
+        ((i++))
+    done
+    echo -e "  ${RED}0)${NC} Cancelar\n"
+    
+    echo -e -n "${YELLOW}Selecciona el perfil a activar: ${NC}"
+    read -r choice
+    
+    if [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#profiles[@]}" ]; then
+        local selected_profile="${profiles[$((choice-1))]}"
+        cp "$PROFILES_DIR/$selected_profile" "$ENV_FILE"
+        mkdir -p "${HOME}/.tunel"
+        echo "$selected_profile" > "${HOME}/.tunel/.active_profile"
+        print_success "✓ Perfil '$selected_profile' activado exitosamente."
+        load_env
+    fi
+}
+
+create_new_profile() {
+    print_header "🆕 CREAR NUEVO PERFIL"
+    
+    echo "Nombre del perfil (ej: staging, production, cliente-a):"
+    read -r profile_name
+    profile_name=$(echo "$profile_name" | sed 's/[^a-zA-Z0-9_-]/_/g')
+    
+    if [[ -z "$profile_name" ]]; then
+        print_error "Nombre requerido."
+        return 1
+    fi
+    
+    local profile_path="$PROFILES_DIR/$profile_name"
+    
+    echo "Ingresa la IP o hostname del VPS:"
+    read -r new_ip
+    echo "Ingresa el usuario SSH [root]:"
+    read -r new_user; new_user="${new_user:-root}"
+    echo "Ingresa el puerto SSH [22]:"
+    read -r new_port; new_port="${new_port:-22}"
+    echo "Ingresa la ruta completa de la llave SSH (dejar vacío si no usas llave):"
+    read -r new_key_path
+    
+    # Escribir perfil
+    cat > "$profile_path" << EOF
+VPS_IP=$new_ip
+VPS_USER=$new_user
+VPS_PORT=$new_port
+SSH_KEY_PATH=$new_key_path
+EOF
+    
+    print_success "Perfil '$profile_name' creado en $profile_path"
+    
+    echo -e "\n¿Deseas activar este perfil ahora mismo? (s/n):"
+    read -r act
+    if [[ "$act" =~ ^[Ss]$ ]]; then
+        cp "$profile_path" "$ENV_FILE"
+        mkdir -p "${HOME}/.tunel"
+        echo "$profile_name" > "${HOME}/.tunel/.active_profile"
+        print_success "✓ Perfil '$profile_name' activado."
+        load_env
+    fi
+}
+
+delete_profile() {
+    print_header "🗑️  ELIMINAR PERFIL"
+    local profiles=($(ls -1 "$PROFILES_DIR" 2>/dev/null))
+    
+    if [[ ${#profiles[@]} -eq 0 ]]; then
+        print_warning "No hay perfiles disponibles para eliminar."
+        return 0
+    fi
+    
+    local i=1
+    for p in "${profiles[@]}"; do
+        echo -e "  ${GREEN}$i)${NC} ${BOLD}$p${NC}"
+        ((i++))
+    done
+    echo -e "  ${RED}0)${NC} Cancelar\n"
+    
+    echo -e -n "${YELLOW}Selecciona el perfil a eliminar: ${NC}"
+    read -r choice
+    
+    if [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#profiles[@]}" ]; then
+        local selected_profile="${profiles[$((choice-1))]}"
+        rm "$PROFILES_DIR/$selected_profile"
+        print_success "✓ Perfil '$selected_profile' eliminado."
+        
+        # Si era el activo, borrar indicador
+        if [[ -f "${HOME}/.tunel/.active_profile" ]] && [[ "$(cat "${HOME}/.tunel/.active_profile")" == "$selected_profile" ]]; then
+            rm "${HOME}/.tunel/.active_profile"
+        fi
+    fi
 }

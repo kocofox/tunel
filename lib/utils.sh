@@ -94,6 +94,41 @@ close_ssh_connection() {
     fi
 }
 
+#===============================================================================
+# FUNCTION: remote_exec
+# DESCRIPTION: Ejecuta un comando en el VPS con control de errores y formateo.
+# ARGS:
+#   $1 - Comando a ejecutar en el VPS
+#   $2 - Sudo requerido (true/false) [default: false]
+#   $3 - Silencioso (true/false) [default: false]
+#===============================================================================
+remote_exec() {
+    local cmd="$1"
+    local use_sudo="${2:-false}"
+    local silent="${3:-false}"
+    
+    if ! is_vps_configured; then
+        print_error "VPS no configurado. Ve a la opción 27."
+        return 254
+    fi
+    
+    local ssh_cmd=$(build_ssh_cmd)
+    local final_cmd="$cmd"
+    
+    if [[ "$use_sudo" == "true" && "$VPS_USER" != "root" ]]; then
+        final_cmd="sudo bash -c '$cmd'"
+    fi
+    
+    log_activity "EXEC_REMOTE: $final_cmd"
+    
+    if [[ "$silent" == "true" ]]; then
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "$final_cmd" >/dev/null 2>&1
+    else
+        $ssh_cmd "${VPS_USER}@${VPS_IP}" "$final_cmd"
+    fi
+    return $?
+}
+
 show_connection_status() {
     if is_ssh_connected; then
         echo -e "${GREEN}● Conectado (Multiplex)${NC}"
